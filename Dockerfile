@@ -2,7 +2,7 @@
 
 # Default versions (can be overridden with --build-arg)
 ARG RUST_VERSION=1.100
-ARG FLUTTER_VERSION=3.50.1
+ARG FLUTTER_VERSION=3.50.2
 
 # --- Frontend Builder ---
 # Use the Flutter image to build the web assets

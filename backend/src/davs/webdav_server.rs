@@ -29,7 +29,6 @@ use crate::{
 };
 use async_walkdir::WalkDir;
 use axum::body::Body;
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use dashmap::{DashMap, Entry};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture};
 use headers::{
@@ -50,13 +49,7 @@ use quick_xml::{
 };
 use serde::Serialize;
 use std::{
-    borrow::Cow,
-    io::{Error, SeekFrom},
-    marker::PhantomData,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::SystemTime,
+    borrow::Cow, fs::{FileTimes, set_times}, io::{Error, SeekFrom}, marker::PhantomData, net::SocketAddr, ops::Add, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::AsyncWriteExt;
 use tokio::{
@@ -75,14 +68,14 @@ pub type BoxResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 static APPLICATION_JSON: HeaderValue = HeaderValue::from_static("application/json");
 static ACCEPTED: HeaderValue = HeaderValue::from_static("accepted");
 
-const LOCK_TIMEOUT: i64 = 24 * 60 * 60; // 24 hours in seconds
+const LOCK_TIMEOUT: u64 = 24 * 60 * 60; // 24 hours in seconds
 const BUF_SIZE: usize = 65536;
 const MAX_PROP_FIND_ENTRIES: usize = 10000;
 
 #[derive(Debug)]
 pub struct LockInfo {
     token: String,
-    expires_at: DateTime<Utc>,
+    expires_at: Instant,
 }
 
 pub type LockMap = Arc<DashMap<PathBuf, LockInfo>>;
@@ -580,16 +573,10 @@ impl WebdavServer {
 
         if let Some(h) = parts.headers.get("X-OC-Mtime")
             && let Ok(h) = h.to_str()
-            && let Ok(t) = h.parse::<i64>()
-            && t >= 0 // Reject negative timestamps (before Unix epoch)
-            && t <= Utc::now().timestamp() + 86400 // Reject timestamps more than 1 day in the future
-            && std::fs::set_times(
-                real_path.path(),
-                std::fs::FileTimes::new().set_modified(
-                    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(t as u64),
-                ),
-            )
-            .is_ok()
+            && let Ok(t) = h.parse::<u64>()
+            && let Some(mtime) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(t))
+            && mtime <= SystemTime::now() + Duration::from_secs(86_400)
+            && set_times(real_path.path(), FileTimes::new().set_modified(mtime)).is_ok()
         {
             // Respond with the appropriate header on success
             res.headers_mut().insert("X-OC-Mtime", ACCEPTED.clone());
@@ -968,13 +955,13 @@ impl WebdavServer {
             Entry::Vacant(v) => {
                 v.insert(LockInfo {
                     token: token.clone(),
-                    expires_at: Utc::now() + Duration::seconds(timeout_secs),
+                    expires_at: Instant::now().add(Duration::from_secs(timeout_secs)),
                 });
             }
         }
 
         // Timeout header in response
-        let timeout_resp = if timeout_secs == i64::MAX {
+        let timeout_resp = if timeout_secs == u64::MAX {
             "Infinite".to_string()
         } else {
             format!("Second-{timeout_secs}")
@@ -1059,16 +1046,16 @@ impl WebdavServer {
         let req_path = req.uri().path().to_string();
         if let Ok(modtime) = Self::extract_lastmodified_value(req).await {
             // Validate timestamp is within a reasonable range
-            let now = Utc::now().timestamp();
-            if modtime < 0 || modtime > now + 86400 {
+            if UNIX_EPOCH + Duration::from_secs(modtime)
+                > SystemTime::now() + Duration::from_secs(86_400)
+            {
                 status_forbid(res);
                 return Ok(());
             }
             std::fs::set_times(
                 path,
-                std::fs::FileTimes::new().set_modified(
-                    SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(modtime as u64),
-                ),
+                std::fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(modtime)),
             )?;
             output = format!(
                 r#"
@@ -1101,7 +1088,7 @@ impl WebdavServer {
         Ok(())
     }
 
-    async fn extract_lastmodified_value(req: Request) -> BoxResult<i64> {
+    async fn extract_lastmodified_value(req: Request) -> BoxResult<u64> {
         let body = req.into_body().collect().await?.to_bytes();
         let xml_body = String::from_utf8(body.to_vec())?;
 
@@ -1126,7 +1113,7 @@ impl WebdavServer {
                 _ => (),
             }
         }
-        Ok(lastmodified_value.parse::<i64>()?)
+        Ok(lastmodified_value.parse::<u64>()?)
     }
 
     async fn extract_dest(
@@ -1595,17 +1582,12 @@ impl PathItem {
     }
 
     pub fn to_dav_xml(&self, prefix: &str) -> String {
-        let mtime_str = match i64::try_from(self.mtime)
-            .ok()
-            .and_then(|t| Utc.timestamp_millis_opt(t).single())
-        {
-            Some(dt) => {
-                let mut s = dt.to_rfc2822();
-                s.truncate(s.len() - 6);
-                format!("{s} GMT")
-            }
-            None => "Thu, 01 Jan 1970 00:00:00 GMT".to_string(),
-        };
+        let mtime_str = UNIX_EPOCH
+            .checked_add(Duration::from_millis(self.mtime))
+            .map_or_else(
+                || "Thu, 01 Jan 1970 00:00:00 GMT".to_string(),
+                httpdate::fmt_http_date,
+            );
         let mut href = encode_uri(&format!("{}{}", prefix, self.name));
         if self.is_dir() && !href.ends_with('/') {
             href.push('/');
@@ -1938,11 +1920,11 @@ impl Destination {
 }
 
 fn clean_expired_locks(locks: &DashMap<PathBuf, LockInfo>) {
-    let now = Utc::now();
+    let now = Instant::now();
     locks.retain(|_, info| now < info.expires_at);
 }
 
-fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> i64 {
+fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> u64 {
     if let Some(timeout_header) = headers.get("Timeout")
         && let Ok(header_val) = timeout_header.to_str()
     {
@@ -1950,7 +1932,7 @@ fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> i64 {
         for val in header_val.split(',') {
             let val = val.trim();
             if let Some(secs) = val.strip_prefix("Second-")
-                && let Ok(secs) = secs.parse::<i64>()
+                && let Ok(secs) = secs.parse::<u64>()
                 && secs > 0
             {
                 return secs.min(LOCK_TIMEOUT);

@@ -1,6 +1,6 @@
 [package]
 name = "atrium"
-version = "1.9.3-beta4"
+version = "1.9.3-beta5"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 default-run = "atrium"
@@ -23,39 +23,37 @@ axum-extra = { version = "0.12.6", features = ["cookie-private", "typed-header"]
 axum-server = { version = "0.9.2", default-features = false, features = ["tls-rustls"] }
 base64ct = { version = "1.8.3", features = ["alloc"] }
 chacha20poly1305 = { version = "0.11.0", default-features = false }
-chrono = { default-features = false, version = "0.4.45" }
 dashmap = { version = "6.2.1", default-features = false }
 futures = { default-features = false, version = "0.3.34" }
 futures-util = { default-features = false, version = "0.3.34" }
 headers = "0.4.2"
-http = "1.5.0"
+hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config"] }
+http = "1.6.0"
 http-body-util = "0.1.5"
-hyper = { version = "1.12.0", default-features = false }
-# TEMPORARY
-hyper-hickory = { git = "https://github.com/nicolaspernoud/hyper-hickory.git", branch = "hickory-resolver-0.26", default-features = false, features = ["system-config", "tokio"] }
-# hyper-hickory = { version = "0.9.0", default-features = false, features = ["system-config", "tokio"] }
+httpdate = { version = "1.0.3", default-features = false }
+hyper = { version = "1.13.1", default-features = false }
 hyper-rustls = { version = "0.27.10", features = ["aws-lc-rs", "http1", "http2", "tls12", "webpki-tokio"], default-features = false }
-hyper-util = { version = "0.1.21", features = ["client-legacy", "http1", "tokio"], default-features = false }
-ipnet = {version = "2.12.2", features = ["std", "serde"], default-features = false }
+hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"], default-features = false }
+ipnet = {version = "2.12.3", features = ["std", "serde"], default-features = false }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"], default-features = false }
 maxminddb = "0.33.0"
 mime_guess = { default-features = false, version = "2.0.5" }
 oauth2 = { version = "5.0.0", default-features = false }
 percent-encoding = { default-features = false, version = "2.3.2" }
 quick-xml = "0.42.0"
-rand = { default-features = false, version = "0.10.4", features = ["thread_rng"] }
-rcgen = { version = "0.14.10", default-features = false, optional = true, features = ["aws_lc_rs", "crypto", "pem"] }
+rand = { default-features = false, version = "0.10.5", features = ["thread_rng"] }
+rcgen = { version = "0.14.12", default-features = false, optional = true, features = ["aws_lc_rs", "crypto", "pem"] }
 rust-embed = { version = "8.14.0", features = ["axum"] }
-rustls = { default-features = false, version = "0.23.46", features = ["aws_lc_rs"] }
+rustls = { default-features = false, version = "0.23.48", features = ["aws_lc_rs"] }
 # TEMPORARY
 rustls-acme = { git = "https://github.com/nicolaspernoud/rustls-acme.git", branch = "main", features = ["aws-lc-rs", "axum", "webpki-roots"], default-features = false }
 # rustls-acme = { version = "0.15.4", features = ["aws-lc-rs", "axum", "webpki-roots"], default-features = false }
 rustls-pki-types = { version = "1.16.0" }
-serde = { version = "1.0.229", default-features = false }
-serde_json = { default-features = false, version = "1.0.154" }
-serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize", "serialize"] }
-sha2 = { default-features = false, version = "0.11.1" }
-sysinfo = { default-features = false, version = "0.40.4", features = ["disk", "system"] }
+serde = { version = "1.0.230", default-features = false }
+serde_json = { default-features = false, version = "1.0.157" }
+serde-saphyr = { version = "3.0.0", default-features = false, features = ["deserialize", "serialize"] }
+sha2 = { default-features = false, version = "0.11.3" }
+sysinfo = { default-features = false, version = "0.40.5", features = ["disk", "system"] }
 time = { default-features = false, version = "0.3.55" }
 tokio = { version = "1.54.1", features = ["full"], default-features = false }
 tokio-stream = { version = "0.1.19", default-features = false }
@@ -86,7 +84,7 @@ tungstenite = "0.30.0"
 
 [build-dependencies]
 flate2 = "1.1.11"
-walkdir = "2.5.1"
+walkdir = "3.1.0"
 
 [profile.release_optimized]
 inherits = "release"
