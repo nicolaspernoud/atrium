@@ -6,7 +6,7 @@ use axum_extra::extract::cookie::Key;
 use http::Request;
 use hyper::Response;
 use hyper::body::Incoming;
-use hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
+use crate::hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::rt::TokioExecutor;
 use maxminddb::Reader;

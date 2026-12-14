@@ -22,15 +22,13 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 */
-use super::{dav_file::decrypted_size_from_file, headers::Depth, model::Dav};
+use super::{dav_file::decrypted_size_from_file, headers::Depth, model::Dav, zip};
 use crate::{
     davs::{dav_file::DavFile, headers::Overwrite},
     utils::extract_query_pairs,
 };
 use async_walkdir::WalkDir;
-use async_zip::{Compression, ZipEntryBuilder, tokio::write::ZipFileWriter};
 use axum::body::Body;
-use chrono::{DateTime, Duration, TimeZone, Utc};
 use dashmap::{DashMap, Entry};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture};
 use headers::{
@@ -44,26 +42,22 @@ use hyper::{
         CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderValue, RANGE,
     },
 };
-use quick_xml::{Reader, escape::escape, events::{BytesText, Event}};
+use quick_xml::{
+    Reader,
+    escape::escape,
+    events::{BytesText, Event},
+};
 use serde::Serialize;
 use std::{
-    borrow::Cow,
-    io::{Error, SeekFrom},
-    net::SocketAddr,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::SystemTime,
+    borrow::Cow, fs::{FileTimes, set_times}, io::{Error, SeekFrom}, marker::PhantomData, net::SocketAddr, ops::Add, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::AsyncWriteExt;
 use tokio::{
     fs,
     io::{AsyncReadExt, AsyncSeekExt},
 };
+use tokio_util::io::{ReaderStream, StreamReader};
 use tokio_util::sync::CancellationToken;
-use tokio_util::{
-    compat::FuturesAsyncWriteCompatExt,
-    io::{ReaderStream, StreamReader},
-};
 use tracing::{debug, error};
 use uuid::Uuid;
 
@@ -74,14 +68,14 @@ pub type BoxResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 static APPLICATION_JSON: HeaderValue = HeaderValue::from_static("application/json");
 static ACCEPTED: HeaderValue = HeaderValue::from_static("accepted");
 
-const LOCK_TIMEOUT: i64 = 24 * 60 * 60; // 24 hours in seconds
+const LOCK_TIMEOUT: u64 = 24 * 60 * 60; // 24 hours in seconds
 const BUF_SIZE: usize = 65536;
 const MAX_PROP_FIND_ENTRIES: usize = 10000;
 
 #[derive(Debug)]
 pub struct LockInfo {
     token: String,
-    expires_at: DateTime<Utc>,
+    expires_at: Instant,
 }
 
 pub type LockMap = Arc<DashMap<PathBuf, LockInfo>>;
@@ -97,6 +91,116 @@ enum PathKind {
     File,
     Other,
     Miss,
+}
+
+/// A method's requirement on the dav and on the resource, evaluated by
+/// [`gate`].
+///
+/// Implemented by zero-sized marker types, one per distinct requirement:
+/// the dav-side permission check (403) and the resource-state check (404)
+/// live together, so each method gates with a single type. Today every
+/// permission relies on the same `writable` flag; when the dav model splits
+/// it, only these impls change.
+pub trait Gate {
+    /// Whether the dav grants the permission the method needs. Default:
+    /// the method is allowed on any dav.
+    fn permission_granted(_dav: &Dav, _real_path: &RealPath) -> bool {
+        true
+    }
+    /// Whether the resource is in the state the method requires.
+    fn state_holds(real_path: &RealPath) -> bool;
+}
+
+/// PUT and MKCOL: the dav must accept uploads; overwriting a non-empty file
+/// additionally requires the delete permission. No state requirement.
+pub struct Upload;
+impl Gate for Upload {
+    fn permission_granted(dav: &Dav, real_path: &RealPath) -> bool {
+        // Both permissions currently derive from the same `writable` flag.
+        let can_upload = dav.writable;
+        let can_delete = dav.writable;
+        if real_path.is_file() && real_path.size() > 0 {
+            // Overwriting a non-empty file also requires the delete
+            // permission.
+            can_upload && can_delete
+        } else {
+            can_upload
+        }
+    }
+    fn state_holds(_real_path: &RealPath) -> bool {
+        true
+    }
+}
+
+/// DELETE: the dav must accept deletions, and the resource must exist.
+pub struct Delete;
+impl Gate for Delete {
+    fn permission_granted(dav: &Dav, _real_path: &RealPath) -> bool {
+        dav.writable
+    }
+    fn state_holds(real_path: &RealPath) -> bool {
+        !real_path.is_miss()
+    }
+}
+
+/// POST `?extract`: the dav must accept uploads, and the resource must be an
+/// existing regular file.
+pub struct Extract;
+impl Gate for Extract {
+    fn permission_granted(dav: &Dav, _real_path: &RealPath) -> bool {
+        dav.writable
+    }
+    fn state_holds(real_path: &RealPath) -> bool {
+        real_path.is_file()
+    }
+}
+
+/// COPY: the dav must accept uploads, and the resource must exist.
+pub struct Copy;
+impl Gate for Copy {
+    fn permission_granted(dav: &Dav, _real_path: &RealPath) -> bool {
+        dav.writable
+    }
+    fn state_holds(real_path: &RealPath) -> bool {
+        !real_path.is_miss()
+    }
+}
+
+/// MOVE: the dav must accept both uploads and deletions, and the resource
+/// must exist.
+pub struct Move;
+impl Gate for Move {
+    fn permission_granted(dav: &Dav, _real_path: &RealPath) -> bool {
+        dav.writable
+    }
+    fn state_holds(real_path: &RealPath) -> bool {
+        !real_path.is_miss()
+    }
+}
+
+/// GET, HEAD, PROPFIND: the resource must be an existing directory or file.
+pub struct Read;
+impl Gate for Read {
+    fn state_holds(real_path: &RealPath) -> bool {
+        real_path.is_dir() || real_path.is_file()
+    }
+}
+
+/// PROPPATCH: the resource must be an existing file. Changing the mtime is
+/// allowed on any dav, regardless of writability (existing behavior).
+pub struct Proppatch;
+impl Gate for Proppatch {
+    fn state_holds(real_path: &RealPath) -> bool {
+        real_path.is_file()
+    }
+}
+
+/// UNLOCK: the resource must exist.
+pub struct Unlock;
+impl Gate for Unlock {
+    fn state_holds(real_path: &RealPath) -> bool {
+        !real_path.is_miss()
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -269,20 +373,15 @@ impl WebdavServer {
 
         let query = extract_query_pairs(req.uri().query().unwrap_or_default());
 
-        let allow_upload = dav.writable;
-        let allow_delete = dav.writable;
         let allow_search = true;
-        let key = dav.key;
 
         // Perform WebDAV lock checking before dispatching
         let lock_check_result = match req.method() {
-            &Method::PUT | &Method::DELETE => {
+            &Method::PUT | &Method::DELETE | &Method::POST => {
                 self.check_lock(real_path.path(), req.headers())
             }
             m => match m.as_str() {
-                "PROPPATCH" | "MKCOL" => {
-                    self.check_lock(real_path.path(), req.headers())
-                }
+                "PROPPATCH" | "MKCOL" => self.check_lock(real_path.path(), req.headers()),
                 "COPY" => {
                     if let Some(dest) = self.extract_dest(req.headers(), &dav.directory).await {
                         self.check_lock(dest.path(), req.headers())
@@ -293,14 +392,16 @@ impl WebdavServer {
                 "MOVE" => {
                     if let Err(status) = self.check_lock(real_path.path(), req.headers()) {
                         Err(status)
-                    } else if let Some(dest) = self.extract_dest(req.headers(), &dav.directory).await {
+                    } else if let Some(dest) =
+                        self.extract_dest(req.headers(), &dav.directory).await
+                    {
                         self.check_lock(dest.path(), req.headers())
                     } else {
                         Ok(())
                     }
                 }
                 _ => Ok(()),
-            }
+            },
         };
 
         if let Err(status) = lock_check_result {
@@ -311,111 +412,105 @@ impl WebdavServer {
 
         match req.method() {
             &Method::GET | &Method::HEAD => {
-                if real_path.is_dir() {
+                let Some(ctx) = gate::<Read>(&real_path, dav, &mut res) else {
+                    return Ok(res);
+                };
+                if ctx.real_path.is_dir() {
                     if let Some(search_str) = query.get("q") {
                         if allow_search {
                             let q = decode_uri(search_str).unwrap_or_default();
-                            self.handle_query_dir(&real_path, &q, &mut res, key).await?;
+                            self.handle_query_dir(&ctx, &q, &mut res).await?;
                         }
                     } else if query.contains_key("diskusage") {
-                        self.handle_disk_usage(real_path.path(), &mut res).await?;
+                        self.handle_disk_usage(&ctx, &mut res).await?;
                     } else {
-                        Self::handle_zip_dir(real_path.path(), head_only, &mut res, key)?;
+                        Self::handle_zip_dir(&ctx, head_only, &mut res)?;
                     }
-                } else if real_path.is_file() {
-                    let inline = query.contains_key("inline");
-                    self.handle_send_file(
-                        real_path.path(),
-                        req.headers(),
-                        head_only,
-                        &mut res,
-                        key,
-                        inline,
-                    )
-                    .await?;
                 } else {
-                    status_not_found(&mut res);
+                    let inline = query.contains_key("inline");
+                    self.handle_send_file(&ctx, req.headers(), head_only, &mut res, inline)
+                        .await?;
                 }
             }
             &Method::OPTIONS => {
                 set_webdav_headers(&mut res);
             }
             &Method::PUT => {
-                if !allow_upload || (!allow_delete && real_path.is_file() && real_path.size() > 0) {
-                    status_forbid(&mut res);
-                } else {
-                    self.handle_upload(&real_path, req, &mut res, key).await?;
-                }
+                let Some(ctx) = gate::<Upload>(&real_path, dav, &mut res) else {
+                    return Ok(res);
+                };
+                self.handle_upload(&ctx, req, &mut res).await?;
             }
             &Method::DELETE => {
-                if !allow_delete {
-                    status_forbid(&mut res);
-                } else if !real_path.is_miss() {
-                    self.handle_delete(&real_path, &mut res).await?;
+                let Some(ctx) = gate::<Delete>(&real_path, dav, &mut res) else {
+                    return Ok(res);
+                };
+                self.handle_delete(&ctx, &mut res).await?;
+            }
+            &Method::POST => {
+                if query.contains_key("extract") {
+                    let Some(ctx) = gate::<Extract>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    self.handle_extract_zip(&ctx, req.headers(), &mut res)
+                        .await?;
                 } else {
-                    status_not_found(&mut res);
+                    status_method_not_allowed(&mut res);
                 }
             }
             method => match method.as_str() {
                 "PROPFIND" => {
-                    if real_path.is_dir() {
-                        self.handle_propfind_dir(&real_path, req.headers(), &mut res, key)
+                    let Some(ctx) = gate::<Read>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    if ctx.real_path.is_dir() {
+                        self.handle_propfind_dir(&ctx, req.headers(), &mut res)
                             .await?;
-                    } else if real_path.is_file() {
-                        self.handle_propfind_file(&real_path, &mut res, key).await?;
                     } else {
-                        status_not_found(&mut res);
+                        self.handle_propfind_file(&ctx, &mut res).await?;
                     }
                 }
                 "PROPPATCH" => {
-                    if real_path.is_file() {
-                        self.handle_proppatch(req, real_path.path(), &mut res)
-                            .await?;
-                    } else {
-                        status_not_found(&mut res);
-                    }
+                    let Some(ctx) = gate::<Proppatch>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    self.handle_proppatch(req, &ctx, &mut res).await?;
                 }
                 "MKCOL" => {
-                    if !allow_upload {
-                        status_forbid(&mut res);
-                    } else if !real_path.is_miss() {
+                    let Some(ctx) = gate::<Upload>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    // An existing resource is a 405 for MKCOL, not a 404, so
+                    // the state check stays out of the gate.
+                    if !ctx.real_path.is_miss() {
                         status_method_not_allowed(&mut res);
                     } else if !req.into_body().collect().await?.to_bytes().is_empty() {
                         *res.status_mut() = StatusCode::UNSUPPORTED_MEDIA_TYPE;
                         *res.body_mut() = Body::from("Unsupported Media Type");
                     } else {
-                        self.handle_mkcol(real_path.path(), &mut res).await?;
+                        self.handle_mkcol(&ctx, &mut res).await?;
                     }
                 }
                 "COPY" => {
-                    if !allow_upload {
-                        status_forbid(&mut res);
-                    } else if real_path.is_miss() {
-                        status_not_found(&mut res);
-                    } else {
-                        self.handle_copymove(&real_path, req, &mut res, &dav.directory)
-                            .await?;
-                    }
+                    let Some(ctx) = gate::<Copy>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    self.handle_copymove(&ctx, req, &mut res).await?;
                 }
                 "MOVE" => {
-                    if !allow_upload || !allow_delete {
-                        status_forbid(&mut res);
-                    } else if real_path.is_miss() {
-                        status_not_found(&mut res);
-                    } else {
-                        self.handle_copymove(&real_path, req, &mut res, &dav.directory)
-                            .await?;
-                    }
+                    let Some(ctx) = gate::<Move>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    self.handle_copymove(&ctx, req, &mut res).await?;
                 }
                 "LOCK" => {
                     self.handle_lock(&real_path, req, &mut res)?;
                 }
                 "UNLOCK" => {
-                    if real_path.is_miss() {
-                        status_not_found(&mut res);
-                    } else {
-                        self.handle_unlock(real_path.path(), req, &mut res)?;
-                    }
+                    let Some(ctx) = gate::<Unlock>(&real_path, dav, &mut res) else {
+                        return Ok(res);
+                    };
+                    self.handle_unlock(&ctx, req, &mut res)?;
                 }
                 _ => {
                     status_method_not_allowed(&mut res);
@@ -427,11 +522,12 @@ impl WebdavServer {
 
     async fn handle_upload(
         &self,
-        real_path: &RealPath,
+        ctx: &Gated<'_, Upload>,
         req: Request,
         res: &mut Response,
-        key: Option<[u8; 32]>,
     ) -> BoxResult<()> {
+        let real_path = ctx.real_path;
+        let key = ctx.dav.key;
         ensure_path_parent(real_path.path()).await?;
 
         let mut file = if let Ok(v) = DavFile::create(real_path.path(), key).await {
@@ -477,10 +573,10 @@ impl WebdavServer {
 
         if let Some(h) = parts.headers.get("X-OC-Mtime")
             && let Ok(h) = h.to_str()
-            && let Ok(t) = h.parse::<i64>()
-            && t >= 0 // Reject negative timestamps (before Unix epoch)
-            && t <= Utc::now().timestamp() + 86400 // Reject timestamps more than 1 day in the future
-            && filetime::set_file_mtime(real_path.path(), filetime::FileTime::from_unix_time(t, 0)).is_ok()
+            && let Ok(t) = h.parse::<u64>()
+            && let Some(mtime) = SystemTime::UNIX_EPOCH.checked_add(Duration::from_secs(t))
+            && mtime <= SystemTime::now() + Duration::from_secs(86_400)
+            && set_times(real_path.path(), FileTimes::new().set_modified(mtime)).is_ok()
         {
             // Respond with the appropriate header on success
             res.headers_mut().insert("X-OC-Mtime", ACCEPTED.clone());
@@ -490,11 +586,8 @@ impl WebdavServer {
         Ok(())
     }
 
-    async fn handle_delete(
-        &self,
-        real_path: &RealPath,
-        res: &mut Response,
-    ) -> BoxResult<()> {
+    async fn handle_delete(&self, ctx: &Gated<'_, Delete>, res: &mut Response) -> BoxResult<()> {
+        let real_path = ctx.real_path;
         let path = real_path.path();
         if real_path.is_dir() {
             fs::remove_dir_all(path).await?;
@@ -510,11 +603,12 @@ impl WebdavServer {
 
     async fn handle_query_dir(
         &self,
-        real_path: &RealPath,
+        ctx: &Gated<'_, Read>,
         query: &str,
         res: &mut Response,
-        key: Option<[u8; 32]>,
     ) -> BoxResult<()> {
+        let real_path = ctx.real_path;
+        let key = ctx.dav.key;
         let mut paths: Vec<PathItem> = vec![];
         let mut walkdir = WalkDir::new(real_path.path());
         const MAX_ENTRIES: usize = 10000;
@@ -552,10 +646,10 @@ impl WebdavServer {
 
     async fn handle_disk_usage(
         &self,
-        path: &Path,
+        ctx: &Gated<'_, Read>,
         res: &mut http::Response<Body>,
     ) -> BoxResult<()> {
-        let full_path = fs::canonicalize(path).await?;
+        let full_path = fs::canonicalize(ctx.real_path.path()).await?;
         let du = crate::sysinfo::disk_info(full_path).await?;
         let j = serde_json::to_string(&du)?;
         res.headers_mut()
@@ -564,12 +658,9 @@ impl WebdavServer {
         Ok(())
     }
 
-    fn handle_zip_dir(
-        path: &Path,
-        head_only: bool,
-        res: &mut Response,
-        key: Option<[u8; 32]>,
-    ) -> BoxResult<()> {
+    fn handle_zip_dir(ctx: &Gated<'_, Read>, head_only: bool, res: &mut Response) -> BoxResult<()> {
+        let key = ctx.dav.key;
+        let path = ctx.real_path.path();
         let (writer, reader) = tokio::io::duplex(BUF_SIZE);
         let filename = get_file_name(path)?;
         res.headers_mut().insert(
@@ -588,7 +679,7 @@ impl WebdavServer {
         let path = path.to_owned();
         let token_clone = token.clone();
         tokio::spawn(async move {
-            if let Err(e) = zip_dir(writer, &path, key, token_clone).await {
+            if let Err(e) = zip::zip_dir(writer, &path, key, token_clone).await {
                 error!("Failed to zip {}, {}", path.display(), e);
             }
         });
@@ -598,13 +689,14 @@ impl WebdavServer {
 
     async fn handle_send_file(
         &self,
-        path: &Path,
+        ctx: &Gated<'_, Read>,
         headers: &HeaderMap<HeaderValue>,
         head_only: bool,
         res: &mut Response,
-        key: Option<[u8; 32]>,
         inline_file: bool,
     ) -> BoxResult<()> {
+        let path = ctx.real_path.path();
+        let key = ctx.dav.key;
         let mut file = DavFile::open(path, key).await?;
 
         let mut use_range = true;
@@ -718,11 +810,12 @@ impl WebdavServer {
 
     async fn handle_propfind_dir(
         &self,
-        real_path: &RealPath,
+        ctx: &Gated<'_, Read>,
         headers: &HeaderMap<HeaderValue>,
         res: &mut Response,
-        key: Option<[u8; 32]>,
     ) -> BoxResult<()> {
+        let real_path = ctx.real_path;
+        let key = ctx.dav.key;
         let depth: u32 = match headers.get("depth") {
             Some(v) => {
                 let v_str = v.to_str().unwrap_or_default();
@@ -771,12 +864,11 @@ impl WebdavServer {
 
     async fn handle_propfind_file(
         &self,
-        real_path: &RealPath,
+        ctx: &Gated<'_, Read>,
         res: &mut Response,
-        key: Option<[u8; 32]>,
     ) -> BoxResult<()> {
         let self_uri_prefix = "/";
-        if let Some(pathitem) = self.to_pathitem(real_path, &key).await? {
+        if let Some(pathitem) = self.to_pathitem(ctx.real_path, &ctx.dav.key).await? {
             res_multistatus(res, &pathitem.to_dav_xml(self_uri_prefix));
         } else {
             status_not_found(res);
@@ -784,7 +876,8 @@ impl WebdavServer {
         Ok(())
     }
 
-    async fn handle_mkcol(&self, path: &Path, res: &mut Response) -> BoxResult<()> {
+    async fn handle_mkcol(&self, ctx: &Gated<'_, Upload>, res: &mut Response) -> BoxResult<()> {
+        let path = ctx.real_path.path();
         if fs::create_dir(path).await.is_ok() {
             *res.status_mut() = StatusCode::CREATED;
             Ok(())
@@ -862,13 +955,13 @@ impl WebdavServer {
             Entry::Vacant(v) => {
                 v.insert(LockInfo {
                     token: token.clone(),
-                    expires_at: Utc::now() + Duration::seconds(timeout_secs),
+                    expires_at: Instant::now().add(Duration::from_secs(timeout_secs)),
                 });
             }
         }
 
         // Timeout header in response
-        let timeout_resp = if timeout_secs == i64::MAX {
+        let timeout_resp = if timeout_secs == u64::MAX {
             "Infinite".to_string()
         } else {
             format!("Second-{timeout_secs}")
@@ -899,7 +992,13 @@ impl WebdavServer {
         Ok(())
     }
 
-    fn handle_unlock(&self, path: &Path, req: Request, res: &mut Response) -> BoxResult<()> {
+    fn handle_unlock(
+        &self,
+        ctx: &Gated<'_, Unlock>,
+        req: Request,
+        res: &mut Response,
+    ) -> BoxResult<()> {
+        let path = ctx.real_path.path();
         clean_expired_locks(&self.locks);
         debug!("LockMap on lock: {:?}", self.locks);
 
@@ -939,19 +1038,25 @@ impl WebdavServer {
     async fn handle_proppatch(
         &self,
         req: Request,
-        path: &Path,
+        ctx: &Gated<'_, Proppatch>,
         res: &mut Response,
     ) -> BoxResult<()> {
+        let path = ctx.real_path.path();
         let output: String;
         let req_path = req.uri().path().to_string();
         if let Ok(modtime) = Self::extract_lastmodified_value(req).await {
             // Validate timestamp is within a reasonable range
-            let now = Utc::now().timestamp();
-            if modtime < 0 || modtime > now + 86400 {
+            if UNIX_EPOCH + Duration::from_secs(modtime)
+                > SystemTime::now() + Duration::from_secs(86_400)
+            {
                 status_forbid(res);
                 return Ok(());
             }
-            filetime::set_file_mtime(path, filetime::FileTime::from_unix_time(modtime, 0))?;
+            std::fs::set_times(
+                path,
+                std::fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(modtime)),
+            )?;
             output = format!(
                 r#"
                     <D:response>
@@ -983,7 +1088,7 @@ impl WebdavServer {
         Ok(())
     }
 
-    async fn extract_lastmodified_value(req: Request) -> BoxResult<i64> {
+    async fn extract_lastmodified_value(req: Request) -> BoxResult<u64> {
         let body = req.into_body().collect().await?.to_bytes();
         let xml_body = String::from_utf8(body.to_vec())?;
 
@@ -1008,7 +1113,7 @@ impl WebdavServer {
                 _ => (),
             }
         }
-        Ok(lastmodified_value.parse::<i64>()?)
+        Ok(lastmodified_value.parse::<u64>()?)
     }
 
     async fn extract_dest(
@@ -1115,13 +1220,16 @@ impl WebdavServer {
         }))
     }
 
-    async fn handle_copymove(
+    // `G` is left generic because COPY and MOVE share this handler but gate
+    // with different requirements.
+    async fn handle_copymove<G: Gate>(
         &self,
-        real_path: &RealPath,
+        ctx: &Gated<'_, G>,
         req: Request,
         res: &mut Response,
-        dav_path: &str,
     ) -> BoxResult<()> {
+        let real_path = ctx.real_path;
+        let dav_path = ctx.dav.directory.as_str();
         let path = real_path.path();
         // get and check headers.
         let overwrite = req.headers().typed_get::<Overwrite>().is_none_or(|o| o.0);
@@ -1304,6 +1412,160 @@ impl WebdavServer {
         }
         .boxed()
     }
+
+    /// `POST /path/to/archive.zip?extract`
+    ///
+    /// Extracts the archive into a sibling folder named after it.
+    async fn handle_extract_zip(
+        &self,
+        ctx: &Gated<'_, Extract>,
+        headers: &HeaderMap,
+        res: &mut Response,
+    ) -> BoxResult<()> {
+        let real_path = ctx.real_path;
+        let key = ctx.dav.key;
+        let path = real_path.path();
+
+        // The resource (already gated as an existing file) must be a .zip archive.
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_none_or(|name| !name.to_lowercase().ends_with(".zip"))
+        {
+            status_text(res, StatusCode::BAD_REQUEST, "File is not a zip archive");
+            return Ok(());
+        }
+
+        // The archive is extracted into a sibling folder named after its stem.
+        let (parent_dir, folder_name) =
+            match (path.parent(), path.file_stem().and_then(|s| s.to_str())) {
+                (Some(parent), Some(name)) if !name.is_empty() => (parent, name),
+                _ => {
+                    status_text(res, StatusCode::BAD_REQUEST, "Invalid archive name");
+                    return Ok(());
+                }
+            };
+        let target_dir = parent_dir.join(folder_name);
+
+        // The extraction target (and its ancestors) must not be locked.
+        if let Err(status) = self.check_lock(&target_dir, headers) {
+            status_text(res, status, "Target directory is locked");
+            return Ok(());
+        }
+
+        // Create the target directory and enforce the dav symlink policy on it.
+        if let Err(e) = prepare_extract_target(
+            &target_dir,
+            real_path.base_path(),
+            real_path.allow_symlinks(),
+        )
+        .await
+        {
+            match e {
+                TargetError::Conflicts => {
+                    status_text(
+                        res,
+                        StatusCode::CONFLICT,
+                        "A file with the target folder name already exists",
+                    );
+                }
+                TargetError::Unsafe | TargetError::PermissionDenied => {
+                    status_forbid(res);
+                }
+                TargetError::Io(msg) => {
+                    error!(
+                        "Failed to prepare extraction target {}: {msg}",
+                        target_dir.display()
+                    );
+                    status_text(
+                        res,
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Failed to create directory",
+                    );
+                }
+            }
+            return Ok(());
+        }
+
+        match zip::extract(path, &target_dir, key).await {
+            Ok(()) => status_text(res, StatusCode::OK, "Extraction successful"),
+            Err(zip::ExtractError::BadArchive(msg)) => {
+                status_text(
+                    res,
+                    StatusCode::BAD_REQUEST,
+                    format!("Invalid zip archive: {msg}"),
+                );
+            }
+            Err(zip::ExtractError::PermissionDenied) => {
+                status_forbid(res);
+            }
+            Err(zip::ExtractError::Io(msg)) => {
+                error!(
+                    "Failed to extract {} into {}: {msg}",
+                    path.display(),
+                    target_dir.display()
+                );
+                status_text(res, StatusCode::INTERNAL_SERVER_ERROR, "Extraction failed");
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Error returned by [`prepare_extract_target`].
+enum TargetError {
+    /// A file already occupies the target path.
+    Conflicts,
+    /// The target escapes the dav base, violating the dav symlink policy.
+    Unsafe,
+    /// The process lacks the permission to write the target.
+    PermissionDenied,
+    /// A filesystem error occurred.
+    Io(String),
+}
+
+/// Creates the directory a zip archive is extracted into, if it does not
+/// exist yet.
+///
+/// A pre-existing target must be a directory that stays within the dav base
+/// (e.g. a symlinked directory pointing outside is rejected when the dav
+/// does not allow symlinks). A freshly created target is one level under the
+/// zip file's parent, which was already validated by [`RealPath`], so it can
+/// never escape the base.
+async fn prepare_extract_target(
+    target: &Path,
+    base: &Path,
+    allow_symlinks: bool,
+) -> Result<(), TargetError> {
+    // Classify the target, following symlinks like the rest of the server.
+    let existing = match fs::metadata(target).await {
+        Ok(meta) => Some(meta),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return Err(TargetError::PermissionDenied);
+        }
+        Err(e) => return Err(TargetError::Io(e.to_string())),
+    };
+
+    if let Some(meta) = existing {
+        // A file (or a symlink to a file) occupying the target path is a
+        // conflict.
+        if !meta.is_dir() {
+            return Err(TargetError::Conflicts);
+        }
+        if !allow_symlinks && !is_root_contained(target, base).await {
+            return Err(TargetError::Unsafe);
+        }
+        return Ok(());
+    }
+
+    fs::create_dir_all(target).await.map_err(|e| {
+        if e.kind() == std::io::ErrorKind::PermissionDenied {
+            TargetError::PermissionDenied
+        } else {
+            TargetError::Io(e.to_string())
+        }
+    })
 }
 
 #[derive(Debug, Serialize, Eq, PartialEq, Ord, PartialOrd)]
@@ -1320,17 +1582,12 @@ impl PathItem {
     }
 
     pub fn to_dav_xml(&self, prefix: &str) -> String {
-        let mtime_str = match i64::try_from(self.mtime)
-            .ok()
-            .and_then(|t| Utc.timestamp_millis_opt(t).single())
-        {
-            Some(dt) => {
-                let mut s = dt.to_rfc2822();
-                s.truncate(s.len() - 6);
-                format!("{s} GMT")
-            }
-            None => "Thu, 01 Jan 1970 00:00:00 GMT".to_string(),
-        };
+        let mtime_str = UNIX_EPOCH
+            .checked_add(Duration::from_millis(self.mtime))
+            .map_or_else(
+                || "Thu, 01 Jan 1970 00:00:00 GMT".to_string(),
+                httpdate::fmt_http_date,
+            );
         let mut href = encode_uri(&format!("{}{}", prefix, self.name));
         if self.is_dir() && !href.ends_with('/') {
             href.push('/');
@@ -1425,52 +1682,6 @@ fn res_multistatus(res: &mut Response, content: &str) {
     ));
 }
 
-async fn zip_dir<W: tokio::io::AsyncWrite + Unpin>(
-    writer: W,
-    dir: &Path,
-    key: Option<[u8; 32]>,
-    token: CancellationToken,
-) -> BoxResult<()> {
-    let mut zip_writer = ZipFileWriter::with_tokio(writer);
-    let mut walkdir = WalkDir::new(dir);
-    while let Some(entry) = walkdir.next().await {
-        if token.is_cancelled() {
-            return Ok(());
-        }
-        if let Ok(entry) = entry {
-            let entry_path = entry.path();
-            let meta = match fs::symlink_metadata(entry.path()).await {
-                Ok(meta) => meta,
-                Err(_) => continue,
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            let filename = match entry_path.strip_prefix(dir).ok().and_then(|v| v.to_str()) {
-                Some(v) => v,
-                None => continue,
-            };
-
-            let mut file = DavFile::open(&entry_path, key).await?;
-
-            let builder = ZipEntryBuilder::new(filename.into(), Compression::Deflate);
-            let entry_writer = zip_writer.write_entry_stream(builder).await?;
-            let mut entry_writer_compat = entry_writer.compat_write();
-
-            tokio::select! {
-                _ = token.cancelled() => return Ok(()),
-                res = tokio::io::copy(&mut file, &mut entry_writer_compat) => {
-                    res?;
-                }
-            }
-
-            entry_writer_compat.into_inner().close().await?;
-        }
-    }
-    zip_writer.close().await?;
-    Ok(())
-}
-
 #[derive(Debug)]
 enum RangeValue {
     Range(u64, Option<u64>),
@@ -1506,14 +1717,66 @@ fn parse_range(headers: &HeaderMap<HeaderValue>) -> Option<RangeValue> {
     }
 }
 
+/// Sets `status` and a plain-text `body` on the response.
+fn status_text(res: &mut Response, status: StatusCode, body: impl Into<Body>) {
+    *res.status_mut() = status;
+    *res.body_mut() = body.into();
+}
+
 fn status_forbid(res: &mut Response) {
-    *res.status_mut() = StatusCode::FORBIDDEN;
-    *res.body_mut() = Body::from("Forbidden");
+    status_text(res, StatusCode::FORBIDDEN, "Forbidden");
 }
 
 fn status_not_found(res: &mut Response) {
-    *res.status_mut() = StatusCode::NOT_FOUND;
-    *res.body_mut() = Body::from("Not Found");
+    status_text(res, StatusCode::NOT_FOUND, "Not Found");
+}
+
+/// The request resource of a method that has passed the [`Gate`] of its
+/// requirement type `G`: the dav, the resolved path, and the evidence that
+/// the method's permission and state checks hold.
+///
+/// Handlers that need more than the path-resolution checks of [`RealPath`]
+/// receive the resource only through this type, never as a bare `&RealPath`
+/// (the exceptions are LOCK and OPTIONS, which have no method-level check).
+///
+/// Typestate: the type parameter records the requirement the context was
+/// gated for. The token can only be produced by [`gate`], and handlers
+/// declare their own requirement in their signature, so the compiler
+/// rejects a context gated for a different requirement.
+struct Gated<'a, G: Gate> {
+    _gate: PhantomData<G>,
+    /// The request resource, validated against the dav base.
+    real_path: &'a RealPath,
+    /// The dav the request is served from.
+    dav: &'a Dav,
+}
+
+/// Evaluates the [`Gate`] requirement `G` for a method.
+///
+/// When a check fails, the rejection (403 or 404) is written to `res` and
+/// `None` is returned; when both pass, the returned [`Gated`] token may only
+/// be passed to a handler declaring the same requirement.
+///
+/// The lock gate is a separate server-state concern and stays in
+/// [`WebdavServer::check_lock`], evaluated before dispatch.
+fn gate<'a, G: Gate>(
+    real_path: &'a RealPath,
+    dav: &'a Dav,
+    res: &mut Response,
+) -> Option<Gated<'a, G>> {
+    if !G::permission_granted(dav, real_path) {
+        status_forbid(res);
+        return None;
+    }
+    if !G::state_holds(real_path) {
+        status_not_found(res);
+        return None;
+    }
+    Some(Gated {
+        _gate: PhantomData,
+        real_path,
+        dav,
+    })
 }
 
 fn status_no_content(res: &mut Response) {
@@ -1657,11 +1920,11 @@ impl Destination {
 }
 
 fn clean_expired_locks(locks: &DashMap<PathBuf, LockInfo>) {
-    let now = Utc::now();
+    let now = Instant::now();
     locks.retain(|_, info| now < info.expires_at);
 }
 
-fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> i64 {
+fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> u64 {
     if let Some(timeout_header) = headers.get("Timeout")
         && let Ok(header_val) = timeout_header.to_str()
     {
@@ -1669,7 +1932,7 @@ fn parse_timeout_header(headers: &HeaderMap<HeaderValue>) -> i64 {
         for val in header_val.split(',') {
             let val = val.trim();
             if let Some(secs) = val.strip_prefix("Second-")
-                && let Ok(secs) = secs.parse::<i64>()
+                && let Ok(secs) = secs.parse::<u64>()
                 && secs > 0
             {
                 return secs.min(LOCK_TIMEOUT);

@@ -6,6 +6,7 @@ pub mod dir_server;
 pub mod errors;
 pub mod extract;
 pub mod headers;
+mod hyper_hickory;
 #[cfg(target_os = "linux")]
 pub mod jail;
 #[cfg(target_os = "linux")]
