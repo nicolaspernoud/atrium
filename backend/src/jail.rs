@@ -241,14 +241,11 @@ impl Jail {
     }
 
     pub(crate) fn extract_timestamp(rule: &str) -> Option<u64> {
-        if let Some(pos) = rule.find("--comment ") {
-            let timestamp_str = &rule[pos + 10..];
-            let timestamp_str = timestamp_str.split_whitespace().next()?;
-            let timestamp_str = timestamp_str.trim_matches('\"');
-            timestamp_str.parse::<u64>().ok()
-        } else {
-            None
-        }
+        let pos = rule.find("--comment ")?;
+        let timestamp_str = &rule[pos + 10..];
+        let timestamp_str = timestamp_str.split_whitespace().next()?;
+        let timestamp_str = timestamp_str.trim_matches('\"');
+        timestamp_str.parse::<u64>().ok()
     }
 }
 
@@ -393,8 +390,7 @@ mod tests {
 
     #[test]
     fn test_whitelist_deserialization() {
-        let yaml_data = 
-r#"
+        let yaml_data = r#"
 enabled: true
 whitelist:
   - "1.2.3.4"
@@ -411,7 +407,12 @@ whitelist:
 
         // Match IPv6 (single IP)
         let ip_in_cidr_v6: IpAddr = "2001:abcd:1234:5680::9".parse().unwrap();
-        assert!(config.whitelist.iter().any(|net| net.contains(&ip_in_cidr_v6)));
+        assert!(
+            config
+                .whitelist
+                .iter()
+                .any(|net| net.contains(&ip_in_cidr_v6))
+        );
 
         // Match 192.168.1.50 (in CIDR 192.168.1.0/24)
         let ip_in_cidr: IpAddr = "192.168.1.50".parse().unwrap();
@@ -419,10 +420,20 @@ whitelist:
 
         // Do not match 192.168.2.50 (outside CIDR)
         let ip_out_cidr: IpAddr = "192.168.2.50".parse().unwrap();
-        assert!(!config.whitelist.iter().any(|net| net.contains(&ip_out_cidr)));
+        assert!(
+            !config
+                .whitelist
+                .iter()
+                .any(|net| net.contains(&ip_out_cidr))
+        );
 
         // Match IPv6 in CIDR
         let ip_in_cidr_v6: IpAddr = "2001:abcd:1234:5678::9".parse().unwrap();
-        assert!(config.whitelist.iter().any(|net| net.contains(&ip_in_cidr_v6)));
+        assert!(
+            config
+                .whitelist
+                .iter()
+                .any(|net| net.contains(&ip_in_cidr_v6))
+        );
     }
 }

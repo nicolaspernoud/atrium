@@ -49,7 +49,15 @@ use quick_xml::{
 };
 use serde::Serialize;
 use std::{
-    borrow::Cow, fs::{FileTimes, set_times}, io::{Error, SeekFrom}, marker::PhantomData, net::SocketAddr, ops::Add, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    borrow::Cow,
+    fs::{FileTimes, set_times},
+    io::{Error, SeekFrom},
+    marker::PhantomData,
+    net::SocketAddr,
+    ops::Add,
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::AsyncWriteExt;
 use tokio::{
@@ -373,8 +381,6 @@ impl WebdavServer {
 
         let query = extract_query_pairs(req.uri().query().unwrap_or_default());
 
-        let allow_search = true;
-
         // Perform WebDAV lock checking before dispatching
         let lock_check_result = match req.method() {
             &Method::PUT | &Method::DELETE | &Method::POST => {
@@ -417,10 +423,8 @@ impl WebdavServer {
                 };
                 if ctx.real_path.is_dir() {
                     if let Some(search_str) = query.get("q") {
-                        if allow_search {
-                            let q = decode_uri(search_str).unwrap_or_default();
-                            self.handle_query_dir(&ctx, &q, &mut res).await?;
-                        }
+                        let q = decode_uri(search_str).unwrap_or_default();
+                        self.handle_query_dir(&ctx, &q, &mut res).await?;
                     } else if query.contains_key("diskusage") {
                         self.handle_disk_usage(&ctx, &mut res).await?;
                     } else {
@@ -851,13 +855,7 @@ impl WebdavServer {
                 return Ok(());
             }
         }
-        let output = paths
-            .iter()
-            .map(|v| v.to_dav_xml("/"))
-            .fold(String::new(), |mut acc, v| {
-                acc.push_str(&v);
-                acc
-            });
+        let output: String = paths.iter().map(|v| v.to_dav_xml("/")).collect();
         res_multistatus(res, &output);
         Ok(())
     }
@@ -1123,10 +1121,8 @@ impl WebdavServer {
     ) -> Option<Destination> {
         let dest = headers.get("Destination")?.to_str().ok()?;
         let uri: Uri = dest.parse().ok()?;
-        match RealPath::extract_path(uri.path(), dav_path) {
-            Some(dest) => Some(Destination::new(dest, uri.to_string().ends_with('/')).await),
-            None => None,
-        }
+        let dest = RealPath::extract_path(uri.path(), dav_path)?;
+        Some(Destination::new(dest, uri.to_string().ends_with('/')).await)
     }
 
     fn list_dir_recursive<'a>(
@@ -1345,10 +1341,7 @@ impl WebdavServer {
             }
 
             // source must exist.
-            let meta = match fs::metadata(source).await {
-                Err(e) => return Err(e),
-                Ok(m) => m,
-            };
+            let meta = fs::metadata(source).await?;
 
             // create dest if directory
             if dest_is_dir_or_to_be {
@@ -1357,28 +1350,22 @@ impl WebdavServer {
 
             // if it's a file we can overwrite it.
             if meta.is_file() {
-                if dest_is_dir_or_to_be {
-                    let destfile = dest.join(
+                let destfile = if dest_is_dir_or_to_be {
+                    dest.join(
                         source
                             .file_name()
                             .ok_or_else(|| Error::other("could not extract file name"))?,
-                    );
-                    return match fs::copy(source, destfile).await {
-                        Ok(_) => Ok(()),
-                        Err(e) => {
-                            debug!("do_copy: fs::copy error: {:?}", e);
-                            Err(e)
-                        }
-                    };
+                    )
                 } else {
-                    return match fs::copy(source, dest).await {
-                        Ok(_) => Ok(()),
-                        Err(e) => {
-                            debug!("do_copy: fs::copy error: {:?}", e);
-                            Err(e)
-                        }
-                    };
-                }
+                    dest.to_path_buf()
+                };
+                return match fs::copy(source, &destfile).await {
+                    Ok(_) => Ok(()),
+                    Err(e) => {
+                        debug!("do_copy: fs::copy error: {:?}", e);
+                        Err(e)
+                    }
+                };
             }
 
             // only recurse when Depth > 0.
@@ -1396,10 +1383,7 @@ impl WebdavServer {
 
             while let Some(dirent) = entries.next_entry().await? {
                 // NOTE: dirent.metadata() behaves like symlink_metadata()
-                let meta = match dirent.metadata().await {
-                    Ok(meta) => meta,
-                    Err(e) => return Err(e),
-                };
+                let meta = dirent.metadata().await?;
                 let name = dirent.file_name();
                 let nsrc = source.join(&name);
                 let ndest = dest.join(&name);
@@ -1855,30 +1839,27 @@ enum Destination {
 
 impl Destination {
     async fn new(dest: PathBuf, is_new_dir: bool) -> Destination {
-        if let Ok(meta) = fs::symlink_metadata(&dest).await {
-            if meta.is_symlink() {
-                if let Ok(m) = fs::metadata(&dest).await {
-                    if m.is_file() {
-                        return Destination::ExistingFile(dest);
-                    }
-                    if m.is_dir() {
-                        return Destination::ExistingDir(dest);
-                    }
-                }
-                // Broken symlink - treat as existing file entry
-                return Destination::ExistingFile(dest);
-            }
-
-            if meta.is_file() {
-                Destination::ExistingFile(dest)
+        let Ok(meta) = fs::symlink_metadata(&dest).await else {
+            return if is_new_dir {
+                Destination::DirToBe(dest)
             } else {
-                Destination::ExistingDir(dest)
-            }
+                Destination::FileToBe(dest)
+            };
+        };
+
+        if meta.is_symlink() {
+            // Resolve the link target; a broken symlink is treated as an existing file entry
+            return match fs::metadata(&dest).await {
+                Ok(m) if m.is_file() => Destination::ExistingFile(dest),
+                Ok(m) if m.is_dir() => Destination::ExistingDir(dest),
+                _ => Destination::ExistingFile(dest),
+            };
+        }
+
+        if meta.is_file() {
+            Destination::ExistingFile(dest)
         } else {
-            if is_new_dir {
-                return Destination::DirToBe(dest);
-            }
-            Destination::FileToBe(dest)
+            Destination::ExistingDir(dest)
         }
     }
 

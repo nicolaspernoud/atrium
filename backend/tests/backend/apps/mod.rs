@@ -81,10 +81,7 @@ async fn alias_test() {
     assert!(!response.headers().contains_key("Content-Security-Policy"));
     let response_text = response.text().await.unwrap();
     assert!(response_text.contains("Hello world from mock server"));
-    assert!(response_text.contains(&format!(
-        r#""host": "app1-alias1.atrium.io:{}""#,
-        app.port
-    )));
+    assert!(response_text.contains(&format!(r#""host": "app1-alias1.atrium.io:{}""#, app.port)));
 
     // Act : implicit dot subdomain ("app1-subdomain1." -> "app1-subdomain1.app1.atrium.io")
     let response = app

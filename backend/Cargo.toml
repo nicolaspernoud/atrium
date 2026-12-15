@@ -1,6 +1,6 @@
 [package]
 name = "atrium"
-version = "1.9.4-beta1"
+version = "1.9.4-beta2"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 default-run = "atrium"
@@ -62,7 +62,7 @@ tower = { default-features = false, version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["fs"], default-features = false }
 tower-service = "0.3.3"
 tracing = { default-features = false, version = "0.1.45", features = ["attributes"] }
-tracing-appender = "0.2.5"
+tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["ansi", "env-filter", "local-time"], default-features = false }
 trim-in-place = "0.2.1"
 urlencoding = "2.1.3"

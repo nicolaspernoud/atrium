@@ -194,16 +194,11 @@ impl Config {
     }
 
     pub fn full_domain(&self) -> String {
-        format!(
-            "{s}://{h}{p}",
-            s = self.scheme(),
-            h = self.domain,
-            p = (if self.tls_mode == TlsMode::No {
-                format!(":{}", self.http_port)
-            } else {
-                "".to_owned()
-            })
-        )
+        if self.tls_mode == TlsMode::No {
+            format!("{}://{}:{}", self.scheme(), self.domain, self.http_port)
+        } else {
+            format!("{}://{}", self.scheme(), self.domain)
+        }
     }
 
     pub fn domains(&self) -> Vec<String> {
@@ -245,11 +240,7 @@ pub async fn load_config(config_file: &str) -> Result<(ConfigState, ConfigMap), 
     if is_default(&config.domain) {
         config.domain = config.hostname.clone();
     };
-    let port = if config.tls_mode.is_secure() {
-        None
-    } else {
-        Some(config.http_port)
-    };
+    let port = (!config.tls_mode.is_secure()).then_some(config.http_port);
     // If OpenID configuration url is set, override the auth, token and userinfo urls with the one gotten from the configuration url
     openid_configuration(&mut config.openid_config).await;
     let mut hashmap: HashMap<String, HostType> =
@@ -287,7 +278,7 @@ pub async fn load_config(config_file: &str) -> Result<(ConfigState, ConfigMap), 
     // Insert apps aliases
     for app in filter_services(&config.apps, &config.hostname, &config.domain) {
         let host = trim_host(&app.host);
-        for alias in app.alias.as_ref().unwrap_or(&Vec::new()) {
+        for alias in app.alias.as_deref().unwrap_or(&[]) {
             hashmap.insert(
                 resolve_alias(alias, &host, &config.hostname),
                 app_to_host_type(app, port),
@@ -387,7 +378,7 @@ impl HostType {
         }
     }
 
-    pub fn roles(&self) -> &Vec<String> {
+    pub fn roles(&self) -> &[String] {
         match self {
             HostType::ReverseApp(app) | HostType::SkipVerifyReverseApp(app) => &app.inner.roles,
             HostType::Dav(dav) => &dav.roles,
@@ -431,9 +422,8 @@ where
         // Work out where to target to
         let target = configmap
             .get(host.hostname())
-            .ok_or(())
-            .map_err(|_| StatusCode::NOT_FOUND)?;
-        let target = (*target).clone();
+            .ok_or(StatusCode::NOT_FOUND)?
+            .clone();
 
         Ok(target)
     }

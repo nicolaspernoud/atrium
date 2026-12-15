@@ -10,8 +10,7 @@ use crate::{
         is_default, query_pairs_or_error, random_string, string_trim, vec_trim_remove_empties,
     },
 };
-use argon2::{
-    Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
+use argon2::{Argon2, PasswordHash, PasswordHasher, PasswordVerifier};
 use axum::{
     Extension, Json, RequestPartsExt,
     extract::{
@@ -285,7 +284,7 @@ where
     type Rejection = Response;
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
         let user = <UserToken as FromRequestParts<S>>::from_request_parts(parts, state).await?;
-        if !user.roles.contains(&ADMINS_ROLE.to_owned()) {
+        if !user.roles.iter().any(|role| role == ADMINS_ROLE) {
             return Err((StatusCode::UNAUTHORIZED, "user is not in admin group").into_response());
         }
         if user.share.is_some() {
@@ -324,7 +323,7 @@ pub async fn local_auth(
     Ok((
         jar.add(cookie),
         Json(AuthResponse {
-            is_admin: user.roles.contains(&ADMINS_ROLE.to_owned()),
+            is_admin: user.roles.iter().any(|role| role == ADMINS_ROLE),
             xsrf_token: user_token.xsrf_token,
         }),
     ))
@@ -371,19 +370,14 @@ pub fn authenticate_local_user(
     if payload.login.len() > MAX_LOGIN_LEN {
         return Err((StatusCode::UNAUTHORIZED, "user does not exist"));
     }
-    let user = config
-        .users
-        .iter()
-        .find(|u| u.login == payload.login)
-        .ok_or(StatusCode::UNAUTHORIZED)
-        .map_err(|e| {
-            info!(
-                "AUTHENTICATION ERROR for {} from {} : user does not exist",
-                payload.login,
-                city_from_ip(addr, reader)
-            );
-            (e, "user does not exist")
-        })?;
+    let Some(user) = config.users.iter().find(|u| u.login == payload.login) else {
+        info!(
+            "AUTHENTICATION ERROR for {} from {} : user does not exist",
+            payload.login,
+            city_from_ip(addr, reader)
+        );
+        return Err((StatusCode::UNAUTHORIZED, "user does not exist"));
+    };
 
     // Check if the given password is correct
     let parsed_hash = PasswordHash::new(&user.password).map_err(|_| {
@@ -450,13 +444,12 @@ pub async fn delete_user(
     let _lock = config_lock.lock().await;
     let mut config = config_or_error(&config_file).await?;
     // Find the user
-    if let Some(pos) = config.users.iter().position(|u| u.login == user_login) {
-        // It is an existing user, delete it
-        config.users.remove(pos);
-    } else {
+    let Some(pos) = config.users.iter().position(|u| u.login == user_login) else {
         // If the user does not exist, respond with an error
         return Err((StatusCode::BAD_REQUEST, "user does not exist"));
-    }
+    };
+    // It is an existing user, delete it
+    config.users.remove(pos);
 
     config
         .to_file_or_internal_server_error(&config_file)

@@ -40,7 +40,7 @@ impl Iterator for SocketAddrs {
 /// Get the default resolver options as configured per crate features.
 /// This allows us to enable DNSSEC conditionally.
 fn default_opts() -> ResolverOpts {
-   ResolverOpts::default()
+    ResolverOpts::default()
 }
 
 impl TokioHickoryResolver {

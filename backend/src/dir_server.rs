@@ -16,8 +16,8 @@ pub async fn dir_handler(
         _ => panic!("Service is not a static app !"),
     };
 
-    match ServeDir::new(app.target).oneshot(req).await {
-        Ok(res) => Ok(res),
-        Err(_) => Err((StatusCode::INTERNAL_SERVER_ERROR, "could not serve dir")),
-    }
+    ServeDir::new(app.target)
+        .oneshot(req)
+        .await
+        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "could not serve dir"))
 }

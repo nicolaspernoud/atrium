@@ -241,13 +241,12 @@ pub async fn delete_app(
     let _lock = config_lock.lock().await;
     let mut config = config_or_error(&config_file).await?;
     // Find the app
-    if let Some(pos) = config.apps.iter().position(|a| a.id == app_id) {
-        // It is an existing app, delete it
-        config.apps.remove(pos);
-    } else {
+    let Some(pos) = config.apps.iter().position(|a| a.id == app_id) else {
         // If the app doesn't exist, respond with an error
         return Err((StatusCode::BAD_REQUEST, "app doesn't exist"));
-    }
+    };
+    // It is an existing app, delete it
+    config.apps.remove(pos);
 
     config
         .to_file_or_internal_server_error(&config_file)
@@ -275,15 +274,14 @@ pub async fn add_app(
     let _lock = config_lock.lock().await;
     // Clone the config
     let mut config = config_or_error(&config_file).await?;
-    let status;
     // Find the app
-    if let Some(app) = config.apps.iter_mut().find(|a| a.id == payload.id) {
+    let status = if let Some(app) = config.apps.iter_mut().find(|a| a.id == payload.id) {
         *app = payload;
-        status = StatusCode::OK;
+        StatusCode::OK
     } else {
         config.apps.push(payload);
-        status = StatusCode::CREATED;
-    }
+        StatusCode::CREATED
+    };
 
     config
         .to_file_or_internal_server_error(&config_file)

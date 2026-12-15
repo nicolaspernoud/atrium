@@ -70,14 +70,11 @@ fn corresponding_disk_info(
         .into_iter()
         .find(|disk| {
             path.starts_with(&disk.mount_point)
-                || if cfg!(windows) {
-                    path.starts_with(format!(
+                || (cfg!(windows)
+                    && path.starts_with(format!(
                         "\\\\?\\{}",
                         disk.mount_point.to_str().unwrap_or("not-a-disk")
-                    ))
-                } else {
-                    false
-                }
+                    )))
         })
         .ok_or("no disks found")
 }

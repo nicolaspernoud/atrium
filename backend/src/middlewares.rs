@@ -66,13 +66,11 @@ pub async fn inject_security_headers(
 ) -> Result<Response, StatusCode> {
     let inject = host_type.is_none_or(|app| app.inject_security_headers());
     if inject {
-        let source = {
-            format!(
-                "{s}://{h}:* {s}://*.{h}:*",
-                s = cfg.scheme(),
-                h = cfg.domain,
-            )
-        };
+        let source = format!(
+            "{s}://{h}:* {s}://*.{h}:*",
+            s = cfg.scheme(),
+            h = cfg.domain,
+        );
         let mut resp = next.run(req).await;
         inject_security_headers_internal(&mut resp, &source)?;
         Ok(resp)
@@ -97,8 +95,7 @@ fn inject_security_headers_internal(resp: &mut Response, source: &str) -> Result
             };
             headers.insert(
                 http::header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_str(&new_csp)
-                    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
+                HeaderValue::from_str(&new_csp).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?,
             );
         }
         // If not, forge a default CSP Header

@@ -78,13 +78,12 @@ pub async fn delete_dav(
     let _lock = config_lock.lock().await;
     let mut config = config_or_error(&config_file).await?;
     // Find the dav
-    if let Some(pos) = config.davs.iter().position(|d| d.id == dav_id) {
-        // It is an existing dav, delete it
-        config.davs.remove(pos);
-    } else {
+    let Some(pos) = config.davs.iter().position(|d| d.id == dav_id) else {
         // If the dav doesn't exist, respond with an error
         return Err((StatusCode::NOT_FOUND, "dav doesn't exist"));
-    }
+    };
+    // It is an existing dav, delete it
+    config.davs.remove(pos);
 
     config
         .to_file_or_internal_server_error(&config_file)
@@ -103,14 +102,13 @@ pub async fn add_dav(
     // Clone the config
     let mut config = config_or_error(&config_file).await?;
     // Find the dav
-    let is_update;
-    if let Some(dav) = config.davs.iter_mut().find(|d| d.id == payload.id) {
+    let is_update = if let Some(dav) = config.davs.iter_mut().find(|d| d.id == payload.id) {
         *dav = payload;
-        is_update = true;
+        true
     } else {
         config.davs.push(payload);
-        is_update = false;
-    }
+        false
+    };
 
     config
         .to_file_or_internal_server_error(&config_file)

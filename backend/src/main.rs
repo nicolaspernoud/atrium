@@ -79,9 +79,9 @@ async fn run() -> Result<(), Error> {
     info!("Starting server...");
     loop {
         let reload_loop = reload_loop.clone();
-        if !(reload_loop.load(Ordering::Relaxed)) {
+        if !reload_loop.load(Ordering::Relaxed) {
             break;
-        };
+        }
 
         let server = Server::build(CONFIG_FILE, tx.clone()).await?;
 
@@ -151,7 +151,7 @@ async fn run() -> Result<(), Error> {
                 tokio::spawn(redirect_http_to_https(handle.clone()));
 
                 // Main server
-                let addr = format!("[::]:{}", 443).parse::<std::net::SocketAddr>()?;
+                let addr = "[::]:443".parse::<std::net::SocketAddr>()?;
 
                 axum_server::bind(addr)
                     .acceptor(acceptor)
@@ -161,8 +161,7 @@ async fn run() -> Result<(), Error> {
             }
             #[cfg(feature = "self_signed")]
             TlsMode::SelfSigned => {
-                self_signed::serve_with_self_signed_cert(ip_bind, &server.port, handle, app)
-                    .await?;
+                self_signed::serve_with_self_signed_cert(ip_bind, server.port, handle, app).await?;
             }
             _ => {
                 let addr = format!("{ip_bind}:{}", server.port).parse::<std::net::SocketAddr>()?;
@@ -264,13 +263,12 @@ async fn redirect_http_to_https(handle: Handle<SocketAddr>) -> tokio::io::Result
     }
 
     async fn redirect(host: Host, uri: Uri) -> Result<Redirect, (StatusCode, &'static str)> {
-        match make_https(host, uri) {
-            Ok(uri) => Ok(Redirect::permanent(&uri.to_string())),
-            Err(_) => Err((StatusCode::BAD_REQUEST, "redirect to HTTPS failed")),
-        }
+        make_https(host, uri)
+            .map(|uri| Redirect::permanent(&uri.to_string()))
+            .map_err(|_| (StatusCode::BAD_REQUEST, "redirect to HTTPS failed"))
     }
 
-    let addr = format!("[::]:{}", 80)
+    let addr = "[::]:80"
         .parse::<std::net::SocketAddr>()
         .expect("constant address");
     axum_server::bind(addr)
