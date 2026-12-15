@@ -10,7 +10,7 @@ use crate::hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::rt::TokioExecutor;
 use maxminddb::Reader;
-use rustls::ClientConfig;
+use rustls::{ClientConfig, crypto::CryptoProvider};
 use std::{
     collections::HashMap,
     sync::{Arc, OnceLock, LazyLock},
@@ -215,7 +215,9 @@ impl FromRef<AppState> for crate::OptionalJail {
 pub fn get_rustls_config_dangerous() -> ClientConfig {
     let empty_store = rustls::RootCertStore::empty();
 
-    let mut config = ClientConfig::builder()
+    let provider = CryptoProvider::get_default().expect("defaut provider not installed").clone();
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions().expect("protocols compatibles with default provider")
         .with_root_certificates(empty_store)
         .with_no_client_auth();
 
