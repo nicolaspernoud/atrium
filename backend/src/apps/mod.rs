@@ -133,7 +133,12 @@ where
 {
     let app = match app {
         HostType::SkipVerifyReverseApp(app) | HostType::ReverseApp(app) => app,
-        _ => panic!("Service is not an app !"),
+        _ => {
+            error!("proxy_handler was called for a service that is not a reverse proxy app");
+            return Err(ProxyError::ClientError(
+                "service is not a reverse proxy app",
+            ));
+        }
     };
 
     // If the target service contains a port, it is an internal service, inform the app that we are proxying to it

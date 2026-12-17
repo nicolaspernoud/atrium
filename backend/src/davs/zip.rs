@@ -1,5 +1,5 @@
 use super::dav_file::DavFile;
-use super::webdav_server::BoxResult;
+use super::server::BoxResult;
 use async_walkdir::WalkDir;
 use async_zip::{
     Compression, ZipEntryBuilder,

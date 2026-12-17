@@ -4,17 +4,6 @@ use std::io;
 const SLICE_ERR: &str = "could not get buffer slice for decrypting";
 
 #[derive(Debug)]
-pub struct CryptoError<E>(pub E);
-
-impl<E: fmt::Display> fmt::Display for CryptoError<E> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl<E: fmt::Debug + fmt::Display> std::error::Error for CryptoError<E> {}
-
-#[derive(Debug)]
 pub enum DavFileError {
     FileCreate(io::Error),
     FileRead(io::Error),

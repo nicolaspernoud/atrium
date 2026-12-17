@@ -234,7 +234,11 @@ fn remove_auth_cookie(req: &mut Request<Body>) -> Result<(), InvalidHeaderValue>
         if let Ok(s) = c.to_str() {
             let filtered: Vec<&str> = s
                 .split(';')
-                .filter(|part| !part.trim().contains(AUTH_COOKIE))
+                .filter(|part| {
+                    part.trim()
+                        .split_once('=')
+                        .is_none_or(|(name, _)| name.trim() != AUTH_COOKIE)
+                })
                 .filter(|part| !part.trim().is_empty())
                 .collect();
             if !filtered.is_empty() {
