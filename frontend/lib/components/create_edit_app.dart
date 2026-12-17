@@ -1,6 +1,6 @@
 import 'package:atrium/models/api_provider.dart';
 import 'package:atrium/models/app.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 

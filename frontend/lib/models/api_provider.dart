@@ -48,7 +48,7 @@ class ApiProvider {
     _dio.interceptors.add(InterceptorsWrapper());
   }
 
-  Future login(String login, String password) async {
+  Future<void> login(String login, String password) async {
     _dio.options.baseUrl = App().prefs.hostname;
     final request = {"login": login, "password": password};
     final response = await _dio.post('/auth/local', data: request);
@@ -66,7 +66,7 @@ class ApiProvider {
     }
   }
 
-  Future logout() async {
+  Future<void> logout() async {
     _dio.options.baseUrl = App().prefs.hostname;
     final response = await _dio.get('/auth/logout');
     if (response.statusCode == 200) {
@@ -95,10 +95,7 @@ class ApiProvider {
     bool? writable,
   }) async {
     _dio.options.baseUrl = App().prefs.hostname;
-    final Map<String, dynamic> request = {
-      "hostname": hostname,
-      "path": path,
-    };
+    final Map<String, dynamic> request = {"hostname": hostname, "path": path};
     if (shareForDays != null) {
       request.addAll({"share_with": shareWith, "share_for_days": shareForDays});
     }
@@ -114,22 +111,12 @@ class ApiProvider {
 
   Future<List<AppModel>> listApps() async {
     final response = await _dio.get('/api/user/list_services');
-    var appArray = response.data[0];
-    var apps = <AppModel>[];
-    for (var app in appArray) {
-      apps.add(AppModel.fromJson(app));
-    }
-    return apps;
+    return (response.data[0] as List).map((e) => AppModel.fromJson(e)).toList();
   }
 
   Future<List<DavModel>> listDavs() async {
     final response = await _dio.get('/api/user/list_services');
-    var davArray = response.data[1];
-    var davs = <DavModel>[];
-    for (var dav in davArray) {
-      davs.add(DavModel.fromJson(dav));
-    }
-    return davs;
+    return (response.data[1] as List).map((e) => DavModel.fromJson(e)).toList();
   }
 
   Future<UserModel> whoAmI() async {
@@ -139,12 +126,7 @@ class ApiProvider {
 
   Future<List<AppModel>> getApps() async {
     final response = await _dio.get('/api/admin/apps');
-    var appArray = response.data;
-    var apps = <AppModel>[];
-    for (var app in appArray) {
-      apps.add(AppModel.fromJson(app));
-    }
-    return apps;
+    return (response.data as List).map((e) => AppModel.fromJson(e)).toList();
   }
 
   Future<void> deleteApp(int id) async {
@@ -159,12 +141,7 @@ class ApiProvider {
 
   Future<List<DavModel>> getDavs() async {
     final response = await _dio.get('/api/admin/davs');
-    var davArray = response.data;
-    var davs = <DavModel>[];
-    for (var dav in davArray) {
-      davs.add(DavModel.fromJson(dav));
-    }
-    return davs;
+    return (response.data as List).map((e) => DavModel.fromJson(e)).toList();
   }
 
   Future<void> deleteDav(int id) async {
@@ -179,12 +156,7 @@ class ApiProvider {
 
   Future<List<UserModel>> getUsers() async {
     final response = await _dio.get('/api/admin/users');
-    var userArray = response.data;
-    var users = <UserModel>[];
-    for (var user in userArray) {
-      users.add(UserModel.fromJson(user));
-    }
-    return users;
+    return (response.data as List).map((e) => UserModel.fromJson(e)).toList();
   }
 
   Future<void> deleteUser(String login) async {
@@ -208,12 +180,7 @@ class ApiProvider {
     String query,
   ) async {
     final response = await _dio.get('${modelUrl(dav)}$dirPath?q=$query');
-    var pathItemArray = response.data;
-    var pathItems = <PathItem>[];
-    for (var user in pathItemArray) {
-      pathItems.add(PathItem.fromJson(user));
-    }
-    return pathItems;
+    return (response.data as List).map((e) => PathItem.fromJson(e)).toList();
   }
 
   Future<SysInfo> getSysInfo() async {

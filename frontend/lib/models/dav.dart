@@ -16,37 +16,37 @@ class DavModel implements Model {
     this.passphrase = "",
   });
 
-  late int id;
+  int id;
   @override
-  late String host;
-  late String directory;
-  late bool writable;
-  late String name;
+  String host;
+  String directory;
+  bool writable;
+  String name;
   @override
-  late String icon;
+  String icon;
   @override
-  late Color color;
-  late bool secured;
-  late bool allowSymlinks;
-  late List<String> roles;
-  late String? passphrase;
+  Color color;
+  bool secured;
+  bool allowSymlinks;
+  List<String> roles;
+  String? passphrase;
   bool isDeleting = false;
 
-  DavModel.fromJson(Map<String, dynamic> json) {
-    id = json['id'];
-    host = json['host'];
-    directory = json['directory'];
-    writable = json['writable'] ?? false;
-    name = json['name'];
-    icon = json['icon'] != "" ? json['icon'] : "folder";
-    color = Color(json['color']);
-    secured = json['secured'] ?? false;
-    allowSymlinks = json['allow_symlinks'] ?? false;
-    roles = json['roles'] != null
+  factory DavModel.fromJson(Map<String, dynamic> json) => DavModel(
+    id: json['id'],
+    host: json['host'],
+    directory: json['directory'],
+    writable: json['writable'] ?? false,
+    name: json['name'],
+    icon: json['icon'] != "" ? json['icon'] : "folder",
+    color: Color(json['color']),
+    secured: json['secured'] ?? false,
+    allowSymlinks: json['allow_symlinks'] ?? false,
+    roles: json['roles'] != null
         ? List.castFrom<dynamic, String>(json['roles'])
-        : [];
-    passphrase = json['passphrase'] ?? "";
-  }
+        : [],
+    passphrase: json['passphrase'] ?? "",
+  );
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};

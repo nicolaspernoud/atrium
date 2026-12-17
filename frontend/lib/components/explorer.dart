@@ -1,4 +1,5 @@
 import 'package:atrium/components/delete_dialog.dart';
+import 'package:atrium/components/explorer_search.dart';
 import 'package:atrium/components/image_viewer.dart';
 import 'package:atrium/components/media_player.dart';
 import 'package:atrium/components/pdf_viewer.dart';
@@ -10,13 +11,12 @@ import 'package:atrium/globals.dart';
 import 'package:atrium/i18n.dart';
 import 'package:atrium/models/api_provider.dart';
 import 'package:atrium/models/dav.dart';
-import 'package:atrium/models/pathitem.dart';
 import 'package:atrium/utils.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart' as file_picker;
 import 'package:filesize/filesize.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -136,10 +136,7 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
             Icon(roundedIcons[widget.dav.icon], size: 30),
             const SizedBox(width: 15),
             Expanded(
-              child: Text(
-                widget.dav.name,
-                overflow: TextOverflow.ellipsis,
-              ),
+              child: Text(widget.dav.name, overflow: TextOverflow.ellipsis),
             ),
           ],
         ),
@@ -173,140 +170,146 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
               }
             },
       ),
-      bottomNavigationBar: BottomAppBar(
-        child: readWrite && _selected.isNotEmpty
-            ? Row(
-                children: [
+      bottomNavigationBar: _buildBottomBar(context),
+    );
+  }
+
+  /// The bottom action bar: selection tools (refresh, clear, count, copy, cut,
+  /// delete) while items are selected, otherwise the navigation and
+  /// create/upload/paste tools.
+  Widget _buildBottomBar(BuildContext context) {
+    return BottomAppBar(
+      child: readWrite && _selected.isNotEmpty
+          ? Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: () {
+                    setState(() {
+                      _getData();
+                    });
+                  },
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  tooltip: tr(context, "done"),
+                  onPressed: () {
+                    setState(() {
+                      _selecting = false;
+                      _selected.clear();
+                    });
+                  },
+                ),
+                Expanded(
+                  child: Text("${_selected.length} ${tr(context, "selected")}"),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.copy),
+                  tooltip: tr(context, "copy"),
+                  onPressed: () => _startCopyMove(CopyMoveStatus.copy),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.content_cut),
+                  tooltip: tr(context, "cut"),
+                  onPressed: () => _startCopyMove(CopyMoveStatus.move),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.delete),
+                  tooltip: tr(context, "delete"),
+                  onPressed: _deleteSelected,
+                ),
+              ],
+            )
+          : Row(
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.refresh),
+                  onPressed: () {
+                    setState(() {
+                      _getData();
+                    });
+                  },
+                ),
+                if (readWrite)
                   IconButton(
-                    icon: const Icon(Icons.refresh),
-                    onPressed: () {
+                    icon: const Icon(Icons.create_new_folder),
+                    onPressed: () async {
+                      CancelToken c = CancelToken();
+                      await client.mkdir("$dirPath/newfolder", c);
                       setState(() {
                         _getData();
                       });
                     },
                   ),
+                if (readWrite)
                   IconButton(
-                    icon: const Icon(Icons.close),
-                    tooltip: tr(context, "done"),
-                    onPressed: () {
-                      setState(() {
-                        _selecting = false;
-                        _selected.clear();
-                      });
-                    },
-                  ),
-                  Expanded(
-                    child: Text(
-                      "${_selected.length} ${tr(context, "selected")}",
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.copy),
-                    tooltip: tr(context, "copy"),
-                    onPressed: () => _startCopyMove(CopyMoveStatus.copy),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.content_cut),
-                    tooltip: tr(context, "cut"),
-                    onPressed: () => _startCopyMove(CopyMoveStatus.move),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.delete),
-                    tooltip: tr(context, "delete"),
-                    onPressed: _deleteSelected,
-                  ),
-                ],
-              )
-            : Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    onPressed: () {
+                    icon: const Icon(Icons.add),
+                    onPressed: () async {
+                      CancelToken c = CancelToken();
+                      await client.write(
+                        "$dirPath/newfile.txt",
+                        Uint8List(0),
+                        onProgress: (c, t) {
+                          debugPrint((c / t).toString());
+                        },
+                        cancelToken: c,
+                      );
                       setState(() {
                         _getData();
                       });
                     },
                   ),
-                  if (readWrite)
-                    IconButton(
-                      icon: const Icon(Icons.create_new_folder),
-                      onPressed: () async {
-                        CancelToken c = CancelToken();
-                        await client.mkdir("$dirPath/newfolder", c);
-                        setState(() {
-                          _getData();
-                        });
-                      },
-                    ),
-                  if (readWrite)
-                    IconButton(
-                      icon: const Icon(Icons.add),
-                      onPressed: () async {
-                        CancelToken c = CancelToken();
-                        await client.write(
-                          "$dirPath/newfile.txt",
-                          Uint8List(0),
-                          onProgress: (c, t) {
-                            debugPrint((c / t).toString());
-                          },
-                          cancelToken: c,
-                        );
-                        setState(() {
-                          _getData();
-                        });
-                      },
-                    ),
-                  if (readWrite)
-                    Consumer<App>(
-                      builder: (context, app, child) {
-                        var uploadStream = app.uploadAll();
-                        uploadStream.listen((up) {
-                          if (up != null && dirPath == up.destPath) {
-                            setState(() {
-                              _getData();
-                            });
-                          }
-                        });
-                        return Row(
-                          children: [
+                if (readWrite)
+                  Consumer<App>(
+                    builder: (context, app, child) {
+                      var uploadStream = app.uploadAll();
+                      uploadStream.listen((up) {
+                        if (up != null && dirPath == up.destPath) {
+                          setState(() {
+                            _getData();
+                          });
+                        }
+                      });
+                      return Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.upload),
+                            onPressed: () async {
+                              var result =
+                                  await file_picker.FilePicker.pickFiles();
+                              for (var file in result) {
+                                app.pushUpload(client, file, dirPath);
+                              }
+                              uploadStream = app.uploadAll();
+                            },
+                          ),
+                          if (app.hasUploads)
                             IconButton(
-                              icon: const Icon(Icons.upload),
-                              onPressed: () async {
-                                var result = await file_picker.FilePicker.pickFiles();
-                                for (var file in result) {
-                                  app.pushUpload(client, file, dirPath);
-                                }
-                                uploadStream = app.uploadAll();
+                              icon: const Icon(Icons.playlist_add_check),
+                              onPressed: () {
+                                showModalBottomSheet<void>(
+                                  context: context,
+                                  builder: (BuildContext context) {
+                                    return const UploadsList();
+                                  },
+                                );
                               },
                             ),
-                            if (app.hasUploads)
-                              IconButton(
-                                icon: const Icon(Icons.playlist_add_check),
-                                onPressed: () {
-                                  showModalBottomSheet<void>(
-                                    context: context,
-                                    builder: (BuildContext context) {
-                                      return const UploadsList();
-                                    },
-                                  );
-                                },
-                              ),
-                          ],
-                        );
-                      },
+                        ],
+                      );
+                    },
+                  ),
+                if (_copyMoveStatus != CopyMoveStatus.none)
+                  Badge.count(
+                    count: _copyMovePaths.length,
+                    child: IconButton(
+                      icon: const Icon(Icons.paste),
+                      tooltip: tr(context, "paste"),
+                      onPressed: _paste,
                     ),
-                  if (_copyMoveStatus != CopyMoveStatus.none)
-                    Badge.count(
-                      count: _copyMovePaths.length,
-                      child: IconButton(
-                        icon: const Icon(Icons.paste),
-                        tooltip: tr(context, "paste"),
-                        onPressed: _paste,
-                      ),
-                    ),
-                ],
-              ),
-      ),
+                  ),
+              ],
+            ),
     );
   }
 
@@ -338,7 +341,8 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         if (dirPath != "/" && dirPath != widget.initialPath)
           DragTarget<List<String>>(
             onWillAcceptWithDetails: (details) =>
-                readWrite && _isDropOnFolderValid(p.dirname(dirPath), details.data),
+                readWrite &&
+                _isDropOnFolderValid(p.dirname(dirPath), details.data),
             onAcceptWithDetails: (details) => _moveToParent(details.data),
             builder: (context, candidateData, acceptedData) {
               return ListTile(
@@ -361,7 +365,8 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
           child: DragTarget<List<String>>(
             onWillAcceptWithDetails: (details) =>
                 readWrite && _isDropOnFolderValid(dirPath, details.data),
-            onAcceptWithDetails: (details) => _moveToFolder(dirPath, details.data),
+            onAcceptWithDetails: (details) =>
+                _moveToFolder(dirPath, details.data),
             builder: (context, candidateData, acceptedData) {
               return ColoredBox(
                 key: _listKey,
@@ -371,83 +376,8 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
                 child: ScrollablePositionedList.builder(
                   itemCount: list.length,
                   scrollOffsetController: _scrollOffsetController,
-                  itemBuilder: (context, index) {
-                    var file = list[index];
-                    var type = fileType(file);
-                    var isSelected = _selected.contains(file.path!);
-
-                    var item = _buildTile(
-                      context,
-                      file,
-                      type,
-                      index,
-                      list,
-                      isSelected,
-                      false,
-                      cancelToken,
-                    );
-                    if (readWrite && file.isDir!) {
-                      item = DragTarget<List<String>>(
-                        key: ValueKey('drop_${file.path!}'),
-                        onWillAcceptWithDetails: (details) =>
-                            _isDropOnFolderValid(file.path!, details.data),
-                        onAcceptWithDetails: (details) =>
-                            _moveToFolder(file.path!, details.data),
-                        builder: (context, candidateData, acceptedData) =>
-                            _buildTile(
-                                context,
-                                file,
-                                type,
-                                index,
-                                list,
-                                isSelected,
-                                candidateData.isNotEmpty,
-                                cancelToken),
-                      );
-                    }
-                    if (readWrite) {
-                      final List<String> dragData = isSelected
-                          ? _selected.toList()
-                          : <String>[file.path!];
-                      item = AdaptiveDraggable<List<String>>(
-                        key: ValueKey('drag_${file.path!}'),
-                        data: dragData,
-                        onDragStarted: () {
-                          _autoScrollTicker.start();
-                        },
-                        onDragUpdate: (details) {
-                          _dragLocation = details.globalPosition;
-                        },
-                        onDragEnd: (_) => _stopDragAutoScroll(),
-                        onDraggableCanceled: (_, _) => _stopDragAutoScroll(),
-                        feedback: Material(
-                          color: Theme.of(context).cardColor,
-                          child: Container(
-                            padding: const EdgeInsets.all(8),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  file.isDir!
-                                      ? Icons.folder
-                                      : Icons.file_present_rounded,
-                                  size: 20,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  dragData.length == 1
-                                      ? (file.name ?? '')
-                                      : "${dragData.length} ${tr(context, "items")}",
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        child: item,
-                      );
-                    }
-                    return item;
-                  },
+                  itemBuilder: (context, index) =>
+                      _buildListItem(context, list, index, cancelToken),
                   itemScrollController: itemScrollController,
                   itemPositionsListener: itemPositionsListener,
                 ),
@@ -463,6 +393,89 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         ),
       ],
     );
+  }
+
+  /// Builds one row of the explorer list: the file tile, wrapped in a folder
+  /// drop-target and (when writable) in a drag source for drag & drop.
+  Widget _buildListItem(
+    BuildContext context,
+    List<webdav.File> list,
+    int index,
+    CancelToken cancelToken,
+  ) {
+    var file = list[index];
+    var type = fileType(file);
+    var isSelected = _selected.contains(file.path!);
+
+    var item = _buildTile(
+      context,
+      file,
+      type,
+      index,
+      list,
+      isSelected,
+      false,
+      cancelToken,
+    );
+    if (readWrite && file.isDir!) {
+      item = DragTarget<List<String>>(
+        key: ValueKey('drop_${file.path!}'),
+        onWillAcceptWithDetails: (details) =>
+            _isDropOnFolderValid(file.path!, details.data),
+        onAcceptWithDetails: (details) =>
+            _moveToFolder(file.path!, details.data),
+        builder: (context, candidateData, acceptedData) => _buildTile(
+          context,
+          file,
+          type,
+          index,
+          list,
+          isSelected,
+          candidateData.isNotEmpty,
+          cancelToken,
+        ),
+      );
+    }
+    if (readWrite) {
+      final List<String> dragData = isSelected
+          ? _selected.toList()
+          : <String>[file.path!];
+      item = AdaptiveDraggable<List<String>>(
+        key: ValueKey('drag_${file.path!}'),
+        data: dragData,
+        onDragStarted: () {
+          _autoScrollTicker.start();
+        },
+        onDragUpdate: (details) {
+          _dragLocation = details.globalPosition;
+        },
+        onDragEnd: (_) => _stopDragAutoScroll(),
+        onDraggableCanceled: (_, _) => _stopDragAutoScroll(),
+        feedback: Material(
+          color: Theme.of(context).cardColor,
+          child: Container(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  file.isDir! ? Icons.folder : Icons.file_present_rounded,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  dragData.length == 1
+                      ? (file.name ?? '')
+                      : "${dragData.length} ${tr(context, "items")}",
+                ),
+              ],
+            ),
+          ),
+        ),
+        child: item,
+      );
+    }
+    return item;
   }
 
   Widget _buildTile(
@@ -484,7 +497,53 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
       tileColor = Colors.grey[400];
     }
 
-    final Widget popupMenu = PopupMenuButton(
+    final Widget popupMenu = _tilePopupMenu(file);
+
+    return ListTile(
+      key: ValueKey(file.path!),
+      leading: _selecting
+          ? Checkbox(
+              value: isSelected,
+              onChanged: (bool? value) {
+                setState(() {
+                  if (value ?? false) {
+                    _selected.add(file.path!);
+                  } else {
+                    _selected.remove(file.path!);
+                  }
+                });
+              },
+            )
+          : fileTypeWidget(client, file, type, cancelToken),
+      tileColor: tileColor,
+      title: Text(file.name ?? ''),
+      subtitle: Text(
+        formatTime(file.mTime) +
+            ((file.size != null && file.size! > 0)
+                ? " - ${filesize(file.size, 0)}"
+                : ""),
+      ),
+      trailing: _selecting ? null : popupMenu,
+      onTap: () async {
+        if (_selecting) {
+          setState(() {
+            if (isSelected) {
+              _selected.remove(file.path!);
+            } else {
+              _selected.add(file.path!);
+            }
+          });
+          return;
+        }
+        await _openFile(context, file, type, list, index, cancelToken);
+      },
+    );
+  }
+
+  /// The per-tile "..." menu: download and share are always available, the
+  /// rest (extract, rename, copy, cut, delete) only when the dav is writable.
+  Widget _tilePopupMenu(File file) {
+    return PopupMenuButton(
       itemBuilder: (BuildContext context) => <PopupMenuEntry>[
         PopupMenuItem(
           onTap: () => download(widget.url, client, file, context),
@@ -503,14 +562,10 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
             WidgetsBinding.instance.addPostFrameCallback((_) async {
               if (!widget.dav.secured) {
                 Clipboard.setData(
-                  ClipboardData(
-                    text: '${widget.url}${escapePath(file.path!)}',
-                  ),
+                  ClipboardData(text: '${widget.url}${escapePath(file.path!)}'),
                 );
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text(tr(context, "share_url_copied")),
-                  ),
+                  SnackBar(content: Text(tr(context, "share_url_copied"))),
                 );
               } else {
                 await showShareDialog(
@@ -534,8 +589,7 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
           ),
         ),
         if (readWrite) ...[
-          if (file.name != null &&
-              file.name!.toLowerCase().endsWith('.zip'))
+          if (file.name != null && file.name!.toLowerCase().endsWith('.zip'))
             PopupMenuItem(
               onTap: () {
                 WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -554,13 +608,8 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
             ),
           PopupMenuItem(
             onTap: () {
-              WidgetsBinding.instance.addPostFrameCallback((
-                _,
-              ) async {
-                String? val = await showRenameDialog(
-                  context,
-                  file.name!,
-                );
+              WidgetsBinding.instance.addPostFrameCallback((_) async {
+                String? val = await showRenameDialog(context, file.name!);
                 if (val != null && file.path != null) {
                   var newPath = file.path!;
                   newPath = newPath.endsWith("/")
@@ -586,59 +635,11 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
               ],
             ),
           ),
-          PopupMenuItem(
-            onTap: (() {
-              setState(() {
-                _copyMoveStatus = CopyMoveStatus.copy;
-                _copyMovePaths = [file.path!];
-              });
-            }),
-            child: Row(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Icon(
-                    Icons.copy,
-                    color:
-                        _copyMovePaths.contains(file.path!) &&
-                            _copyMoveStatus == CopyMoveStatus.copy
-                        ? Colors.blueAccent
-                        : null,
-                  ),
-                ),
-                Text(tr(context, "copy")),
-              ],
-            ),
-          ),
-          PopupMenuItem(
-            onTap: (() {
-              setState(() {
-                _copyMoveStatus = CopyMoveStatus.move;
-                _copyMovePaths = [file.path!];
-              });
-            }),
-            child: Row(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Icon(
-                    Icons.cut,
-                    color:
-                        _copyMovePaths.contains(file.path!) &&
-                            _copyMoveStatus == CopyMoveStatus.move
-                        ? Colors.blueAccent
-                        : null,
-                  ),
-                ),
-                Text(tr(context, "cut")),
-              ],
-            ),
-          ),
+          _copyMoveMenuItem(context, file, isCopy: true),
+          _copyMoveMenuItem(context, file, isCopy: false),
           PopupMenuItem(
             onTap: () async {
-              WidgetsBinding.instance.addPostFrameCallback((
-                _,
-              ) async {
+              WidgetsBinding.instance.addPostFrameCallback((_) async {
                 var confirmed = await showDialog<bool>(
                   context: context,
                   builder: (context) => DeleteDialog(file.name!),
@@ -665,148 +666,151 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         ],
       ],
     );
+  }
 
-    return ListTile(
-      key: ValueKey(file.path!),
-      leading: _selecting
-          ? Checkbox(
-              value: isSelected,
-              onChanged:
-                  (bool? value) {
-                    setState(() {
-                      if (value ?? false) {
-                        _selected.add(file.path!);
-                      } else {
-                        _selected.remove(file.path!);
-                      }
-                    });
-                  },
-            )
-          : fileTypeWidget(client, file, type, cancelToken),
-      tileColor: tileColor,
-      title: Text(file.name ?? ''),
-      subtitle: Text(
-        formatTime(file.mTime) +
-            ((file.size != null && file.size! > 0)
-                ? " - ${filesize(file.size, 0)}"
-                : ""),
-      ),
-      trailing: _selecting ? null : popupMenu,
-      onTap: () async {
-        if (_selecting) {
-          setState(() {
-            if (isSelected) {
-              _selected.remove(file.path!);
-            } else {
-              _selected.add(file.path!);
-            }
-          });
-          return;
-        }
-        if (file.isDir!) {
-          dirPath = file.path!;
-          setState(() {
-            _getData();
-          });
-        } else {
-          if (file.name != null &&
-              file.name!.toLowerCase().endsWith('.zip')) {
-            if (readWrite) {
-              await _extractZip(file);
-            }
-          } else if (type == FileType.text) {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => TextEditor(
-                  client: client,
-                  file: file,
-                  readWrite: readWrite,
-                ),
-              ),
-            );
-          } else if (type == FileType.image) {
-            cancelToken.cancel();
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => ImageViewer(
-                  client: client,
-                  url: widget.url,
-                  files: list,
-                  index: index,
-                ),
-              ),
-            );
-          } else if (type == FileType.pdf) {
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) => PdfViewer(
-                  client: client,
-                  url: widget.url,
-                  file: file,
-                  color: widget.dav.color,
-                ),
-              ),
-            );
-          } else if (type == FileType.document) {
-            // Get a share token for this document
-            var shareResponse = await ApiProvider().getShareToken(
-              widget.url.split("://")[1].split(":")[0],
-              file.path!,
-              shareWith: "external_editor",
-              shareForDays: 1,
-              writable: readWrite,
-            );
-            final Uri launchUri = Uri(
-              scheme: App().prefs.hostnameScheme,
-              host: App().prefs.hostnameHost,
-              port: App().prefs.hostnamePort,
-              path: 'onlyoffice',
-              query: joinQueryParameters(<String, String>{
-                'file': '${widget.url}${file.path}',
-                'mtime': file.mTime!.toIso8601String(),
-                'user': App().prefs.username,
-                'share_token': shareResponse!.token,
-              }),
-            );
-            if (!context.mounted) return;
-            Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (context) {
-                  return Scaffold(
-                    appBar: AppBar(toolbarHeight: 0.0),
-                    body: AppWebView(
-                      initialUrl: launchUri.toString(),
-                    ),
-                  );
-                },
-              ),
-            );
-          } else if (type == FileType.media) {
-            String uri = '${widget.url}${escapePath(file.path!)}';
-            if (kIsWeb) {
-              var shareResponse = await ApiProvider().getShareToken(
-                widget.url.split("://")[1].split(":")[0],
-                file.path!,
-                shareWith: "media_player",
-                shareForDays: 1,
-              );
-              uri = '$uri?token=${shareResponse!.token}';
-            }
-            if (!context.mounted) return;
-            Navigator.push(
-              context,
-              MaterialPageRoute(
-                builder: (context) =>
-                    MediaPlayer(uri: uri, file: file),
-              ),
-            );
-          }
-        }
+  /// The copy (when [isCopy]) or cut entry for [file] in the tile menu. The
+  /// icon is tinted while [file] is the pending copy/move source.
+  PopupMenuItem<void> _copyMoveMenuItem(
+    BuildContext context,
+    File file, {
+    required bool isCopy,
+  }) {
+    final CopyMoveStatus status = isCopy
+        ? CopyMoveStatus.copy
+        : CopyMoveStatus.move;
+    return PopupMenuItem(
+      onTap: () {
+        setState(() {
+          _copyMoveStatus = status;
+          _copyMovePaths = [file.path!];
+        });
       },
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(8.0),
+            child: Icon(
+              isCopy ? Icons.copy : Icons.cut,
+              color:
+                  _copyMovePaths.contains(file.path!) &&
+                      _copyMoveStatus == status
+                  ? Colors.blueAccent
+                  : null,
+            ),
+          ),
+          Text(tr(context, isCopy ? "copy" : "cut")),
+        ],
+      ),
     );
+  }
+
+  /// Opens [file]: navigates into it when it is a folder, otherwise extracts a
+  /// zip archive or pushes the viewer matching its [type].
+  Future<void> _openFile(
+    BuildContext context,
+    File file,
+    FileType type,
+    List<File> list,
+    int index,
+    CancelToken cancelToken,
+  ) async {
+    if (file.isDir!) {
+      dirPath = file.path!;
+      setState(() {
+        _getData();
+      });
+      return;
+    }
+    if (file.name != null && file.name!.toLowerCase().endsWith('.zip')) {
+      if (readWrite) {
+        await _extractZip(file);
+      }
+      return;
+    }
+    if (type == FileType.text) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) =>
+              TextEditor(client: client, file: file, readWrite: readWrite),
+        ),
+      );
+    } else if (type == FileType.image) {
+      cancelToken.cancel();
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => ImageViewer(
+            client: client,
+            url: widget.url,
+            files: list,
+            index: index,
+          ),
+        ),
+      );
+    } else if (type == FileType.pdf) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => PdfViewer(
+            client: client,
+            url: widget.url,
+            file: file,
+            color: widget.dav.color,
+          ),
+        ),
+      );
+    } else if (type == FileType.document) {
+      // Get a share token for this document
+      var shareResponse = await ApiProvider().getShareToken(
+        widget.url.split("://")[1].split(":")[0],
+        file.path!,
+        shareWith: "external_editor",
+        shareForDays: 1,
+        writable: readWrite,
+      );
+      final Uri launchUri = Uri(
+        scheme: App().prefs.hostnameScheme,
+        host: App().prefs.hostnameHost,
+        port: App().prefs.hostnamePort,
+        path: 'onlyoffice',
+        query: joinQueryParameters(<String, String>{
+          'file': '${widget.url}${file.path}',
+          'mtime': file.mTime!.toIso8601String(),
+          'user': App().prefs.username,
+          'share_token': shareResponse!.token,
+        }),
+      );
+      if (!context.mounted) return;
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (context) {
+            return Scaffold(
+              appBar: AppBar(toolbarHeight: 0.0),
+              body: AppWebView(initialUrl: launchUri.toString()),
+            );
+          },
+        ),
+      );
+    } else if (type == FileType.media) {
+      String uri = '${widget.url}${escapePath(file.path!)}';
+      if (kIsWeb) {
+        var shareResponse = await ApiProvider().getShareToken(
+          widget.url.split("://")[1].split(":")[0],
+          file.path!,
+          shareWith: "media_player",
+          shareForDays: 1,
+        );
+        uri = '$uri?token=${shareResponse!.token}';
+      }
+      if (!context.mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => MediaPlayer(uri: uri, file: file),
+        ),
+      );
+    }
   }
 
   Future<void> _extractZip(File file) async {
@@ -866,9 +870,7 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
     } catch (e) {
       if (!mounted) return;
       messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
+      messenger.showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) {
         setState(() {
@@ -910,9 +912,9 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         }
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
     setState(() {
@@ -969,9 +971,9 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         moved = true;
       } catch (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(e.toString())),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(e.toString())));
       }
     }
     if (moved) {
@@ -1065,89 +1067,5 @@ class ExplorerState extends State<Explorer> with TickerProviderStateMixin {
         ],
       ),
     ];
-  }
-}
-
-class ExplorerSearchDelegate extends SearchDelegate {
-  DavModel dav;
-  String dirPath;
-  ExplorerSearchDelegate(this.dav, this.dirPath);
-
-  @override
-  List<Widget>? buildActions(BuildContext context) => [
-    IconButton(
-      onPressed: () {
-        query = '';
-      },
-      icon: const Icon(Icons.clear),
-    ),
-  ];
-
-  @override
-  Widget? buildLeading(BuildContext context) => IconButton(
-    onPressed: () => close(context, null),
-    icon: const Icon(Icons.arrow_back),
-  );
-
-  @override
-  Widget buildSuggestions(BuildContext context) {
-    if (query.length < 3) {
-      return Center(child: Text(tr(context, "at_least_3_chars")));
-    }
-    return FutureBuilder<List<PathItem>>(
-      future: ApiProvider()
-          .searchDav(dav, dirPath, query)
-          .then(
-            (value) => value
-                .where(
-                  (element) =>
-                      element.name.toLowerCase().contains(query.toLowerCase()),
-                )
-                .toList(),
-          ),
-      builder: (BuildContext context, AsyncSnapshot<List<PathItem>> snapshot) {
-        Widget child;
-        if (snapshot.hasData) {
-          child = ListView.builder(
-            itemCount: snapshot.data!.length,
-            itemBuilder: (context, index) {
-              final suggestion = snapshot.data![index];
-              return ListTile(
-                leading: Icon(
-                  suggestion.pathType == PathType.dir
-                      ? Icons.folder
-                      : Icons.file_present_rounded,
-                  size: 30,
-                ),
-                title: Text(suggestion.name),
-                onTap: () {
-                  close(
-                    context,
-                    "$dirPath${suggestion.name}${suggestion.pathType == PathType.dir ? "/" : ""}",
-                  );
-                },
-              );
-            },
-          );
-        } else if (snapshot.hasError) {
-          child = Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text('Error: ${snapshot.error}'),
-          );
-        } else {
-          child = const SizedBox(
-            width: 60,
-            height: 60,
-            child: CircularProgressIndicator(),
-          );
-        }
-        return Center(child: child);
-      },
-    );
-  }
-
-  @override
-  Widget buildResults(BuildContext context) {
-    return buildSuggestions(context);
   }
 }

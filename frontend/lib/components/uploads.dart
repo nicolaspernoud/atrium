@@ -3,7 +3,7 @@ import 'package:atrium/i18n.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:webdav_client/webdav_client.dart';
 import 'package:atrium/platform/mobile.dart'
@@ -100,13 +100,7 @@ class _UploadsListState extends State<UploadsList> {
               ),
               InkWell(
                 onTap: () {
-                  var toRemove = [];
-                  for (var e in app.uploads) {
-                    if (e.status == Status.finished) {
-                      toRemove.add(e);
-                    }
-                  }
-                  app.uploads.removeWhere((e) => toRemove.contains(e));
+                  app.uploads.removeWhere((e) => e.status == Status.finished);
                   app.reportProgress();
                   if (app.uploads.isEmpty) {
                     Navigator.pop(context);
@@ -134,7 +128,7 @@ class Upload {
   PlatformFile file;
   Client client;
   String destPath;
-  late CancelToken cancelToken;
+  CancelToken cancelToken = CancelToken();
   Status status = Status.pending;
   DateTime addTime = DateTime.now();
   double progress = 0.0;

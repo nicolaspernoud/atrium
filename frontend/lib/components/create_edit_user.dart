@@ -1,7 +1,7 @@
 import 'package:atrium/models/api_provider.dart';
 import 'package:atrium/models/user.dart';
 import 'package:atrium/utils.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../i18n.dart';
 

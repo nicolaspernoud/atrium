@@ -26,49 +26,49 @@ class AppModel implements Model {
     this.forwardUserMail = false,
   });
 
-  late int id;
-  late String name;
+  int id;
+  String name;
   @override
-  late String icon;
+  String icon;
   @override
-  late Color color;
-  late bool isProxy;
-  late bool insecureSkipVerify;
+  Color color;
+  bool isProxy;
+  bool insecureSkipVerify;
   @override
-  late String host;
-  late List<String> alias;
-  late String target;
-  late bool secured;
-  late String login;
-  late String password;
-  late String openpath;
-  late List<String> roles;
-  late bool injectSecurityHeaders;
-  late bool forwardUserMail;
+  String host;
+  List<String> alias;
+  String target;
+  bool secured;
+  String login;
+  String password;
+  String openpath;
+  List<String> roles;
+  bool injectSecurityHeaders;
+  bool forwardUserMail;
   bool isDeleting = false;
 
-  AppModel.fromJson(Map<String, dynamic> json) {
-    id = json['id'];
-    name = json['name'];
-    icon = json['icon'] != "" ? json['icon'] : "web_asset";
-    color = Color(json['color']);
-    isProxy = json['is_proxy'] ?? false;
-    insecureSkipVerify = json['insecure_skip_verify'] ?? false;
-    host = json['host'];
-    alias = json['alias'] != null
-            ? List.castFrom<dynamic, String>(json['alias'])
-            : [];
-    target = json['target'];
-    secured = json['secured'] ?? false;
-    login = json['login'] ?? "";
-    password = json['password'] ?? "";
-    openpath = json['openpath'] ?? "";
-    roles = json['roles'] != null
+  factory AppModel.fromJson(Map<String, dynamic> json) => AppModel(
+    id: json['id'],
+    name: json['name'],
+    icon: json['icon'] != "" ? json['icon'] : "web_asset",
+    color: Color(json['color']),
+    isProxy: json['is_proxy'] ?? false,
+    insecureSkipVerify: json['insecure_skip_verify'] ?? false,
+    host: json['host'],
+    alias: json['alias'] != null
+        ? List.castFrom<dynamic, String>(json['alias'])
+        : [],
+    target: json['target'],
+    secured: json['secured'] ?? false,
+    login: json['login'] ?? "",
+    password: json['password'] ?? "",
+    openpath: json['openpath'] ?? "",
+    roles: json['roles'] != null
         ? List.castFrom<dynamic, String>(json['roles'])
-        : [];
-    injectSecurityHeaders = json['inject_security_headers'] ?? false;
-    forwardUserMail = json['forward_user_mail'] ?? false;
-  }
+        : [],
+    injectSecurityHeaders: json['inject_security_headers'] ?? false,
+    forwardUserMail: json['forward_user_mail'] ?? false,
+  );
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};
@@ -79,8 +79,7 @@ class AppModel implements Model {
     data['is_proxy'] = isProxy;
     data['insecure_skip_verify'] = insecureSkipVerify;
     data['host'] = host;
-    data['alias'] =
-        alias.isNotEmpty && alias[0].isNotEmpty ? alias : null;
+    data['alias'] = alias.isNotEmpty && alias[0].isNotEmpty ? alias : null;
     data['target'] = target;
     data['secured'] = secured;
     data['login'] = login;
