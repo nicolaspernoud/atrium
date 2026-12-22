@@ -76,7 +76,7 @@ impl Server {
             config_file.to_owned(),
             #[cfg(target_os = "linux")]
             jail,
-        );
+        )?;
 
         let user_router = Router::new()
             .route("/api/user/list_services", get(list_services))

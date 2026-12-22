@@ -1,6 +1,6 @@
 use crate::{
-    appstate::ConfigState,
-    errors::ErrResponse,
+    appstate::{ConfigState, get_default_crypto_provider},
+    errors::{ErrResponse, Error},
     utils::{is_default, query_pairs_or_error},
     web::Assets,
 };
@@ -167,7 +167,8 @@ pub async fn onlyoffice_callback(
     // Case of document closed after editing
     if payload.status == 2 && payload.url.is_some() && query.is_some() {
         let https = HttpsConnectorBuilder::new()
-            .with_webpki_roots()
+            .with_provider_and_webpki_roots(get_default_crypto_provider()?)
+            .map_err(Error::from)?
             .https_or_http()
             .enable_http1()
             .build();

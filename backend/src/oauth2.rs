@@ -2,7 +2,7 @@ use crate::{
     appstate::{ConfigState, MAXMIND_READER},
     auth::{ADMINS_ROLE, User, UserInfo, create_user_cookie, user_to_token},
     configuration::OpenIdConfig,
-    errors::ErrResponse,
+    errors::{ErrResponse, Error},
     utils::select_entries_by_value,
 };
 use axum::{
@@ -84,7 +84,7 @@ async fn openid_configuration_internal(cfg: &mut Option<OpenIdConfig>) -> Result
         .as_ref()
         .ok_or(ErrResponse::S500("no open id configuration url"))?;
 
-    let client = HyperOAuth2Client::new(cfg.insecure_skip_verify);
+    let client = HyperOAuth2Client::new(cfg.insecure_skip_verify)?;
     let req = Request::builder()
         .uri(url)
         .body(Body::empty())
@@ -241,7 +241,7 @@ pub async fn oauth2_callback(
     // Invalidate the state cookie
     let private_jar = private_jar.remove(Cookie::build(STATE_COOKIE).path("/auth/oauth2callback"));
 
-    let client = HyperOAuth2Client::new(oidc_config.insecure_skip_verify);
+    let client = HyperOAuth2Client::new(oidc_config.insecure_skip_verify)?;
     // Get an auth token
     let token = oauth_client
         .exchange_code(AuthorizationCode::new(query.code.clone()))
@@ -331,17 +331,19 @@ impl Deref for HyperOAuth2Client {
 }
 
 impl HyperOAuth2Client {
-    fn new(insecure_skip_verify: bool) -> Self {
+    fn new(insecure_skip_verify: bool) -> Result<Self, ErrResponse> {
         let https = if insecure_skip_verify {
             HttpsConnectorBuilder::new()
-                .with_tls_config(crate::appstate::get_rustls_config_dangerous())
+                .with_tls_config(crate::appstate::get_rustls_config_dangerous()?)
         } else {
-            HttpsConnectorBuilder::new().with_webpki_roots()
+            HttpsConnectorBuilder::new()
+                .with_provider_and_webpki_roots(crate::appstate::get_default_crypto_provider()?)
+                .map_err(Error::from)?
         };
 
         let https = https.https_or_http().enable_http1().build();
         let client: Client<_, Body> = Client::builder(TokioExecutor::new()).build(https);
-        Self(client)
+        Ok(Self(client))
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::configuration::{Config, HostType};
+use crate::errors::Error;
 use crate::hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
 #[cfg(target_os = "linux")]
 use crate::jail::Jail;
@@ -68,7 +69,7 @@ impl AppState {
         config_map: ConfigMap,
         config_file: String,
         #[cfg(target_os = "linux")] jail: Option<Arc<Jail>>,
-    ) -> Self {
+    ) -> Result<Self, Error> {
         match maxminddb::Reader::open_readfile("GeoLite2-City.mmdb") {
             Ok(r) => {
                 MAXMIND_READER.get_or_init(|| r);
@@ -92,7 +93,8 @@ impl AppState {
 
         let client = client_builder.build(
             HttpsConnectorBuilder::new()
-                .with_webpki_roots()
+                .with_provider_and_webpki_roots(get_default_crypto_provider()?)
+                .map_err(Error::from)?
                 .https_or_http()
                 .enable_http1()
                 .wrap_connector(dns_resolver.clone()),
@@ -100,13 +102,13 @@ impl AppState {
 
         let unsecure_client = client_builder.build(
             HttpsConnectorBuilder::new()
-                .with_tls_config(get_rustls_config_dangerous())
+                .with_tls_config(get_rustls_config_dangerous()?)
                 .https_or_http()
                 .enable_http1()
                 .wrap_connector(dns_resolver),
         );
 
-        AppState {
+        Ok(AppState {
             key,
             config,
             config_map,
@@ -116,7 +118,7 @@ impl AppState {
             upgraded_connections_semaphore: Arc::new(tokio::sync::Semaphore::new(100)),
             #[cfg(target_os = "linux")]
             jail,
-        }
+        })
     }
 }
 
@@ -215,15 +217,20 @@ impl FromRef<AppState> for crate::OptionalJail {
     }
 }
 
-pub fn get_rustls_config_dangerous() -> ClientConfig {
+/// Returns the per-process default crypto provider, as installed by the
+/// application with `CryptoProvider::install_default()` (see `main()`).
+pub(crate) fn get_default_crypto_provider() -> Result<Arc<CryptoProvider>, Error> {
+    CryptoProvider::get_default()
+        .cloned()
+        .ok_or(Error("default crypto provider not installed"))
+}
+
+pub fn get_rustls_config_dangerous() -> Result<ClientConfig, Error> {
     let empty_store = rustls::RootCertStore::empty();
 
-    let provider = CryptoProvider::get_default()
-        .expect("defaut provider not installed")
-        .clone();
-    let mut config = ClientConfig::builder_with_provider(provider)
+    let mut config = ClientConfig::builder_with_provider(get_default_crypto_provider()?)
         .with_safe_default_protocol_versions()
-        .expect("protocols compatibles with default provider")
+        .map_err(Error::from)?
         .with_root_certificates(empty_store)
         .with_no_client_auth();
 
@@ -231,7 +238,7 @@ pub fn get_rustls_config_dangerous() -> ClientConfig {
         insecure_certificate_verifier::NoCertificateVerification {},
     ));
 
-    config
+    Ok(config)
 }
 
 mod insecure_certificate_verifier {

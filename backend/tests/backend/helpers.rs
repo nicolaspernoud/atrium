@@ -46,6 +46,8 @@ impl TestApp {
 
     pub async fn spawn(config: Option<Config>) -> Self {
         install_tracing();
+        // Install the default rustls crypto provider for this process, as main() does for the application
+        let _provider = rustls::crypto::aws_lc_rs::default_provider().install_default();
         let id = random_string(16);
         create_test_tree(&id).ok();
         let main_listener = TcpListener::bind("127.0.0.1:0")

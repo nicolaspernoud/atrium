@@ -42,6 +42,12 @@ impl From<Error> for ErrResponse {
     }
 }
 
+impl From<Error> for (StatusCode, &'static str) {
+    fn from(err: Error) -> Self {
+        ErrResponse::from(err).into()
+    }
+}
+
 impl From<std::io::Error> for Error {
     fn from(value: std::io::Error) -> Self {
         error!("IO error: {value}");
@@ -74,6 +80,13 @@ impl From<rcgen::Error> for Error {
     fn from(value: rcgen::Error) -> Self {
         error!("rcgen error: {value}");
         Error("rcgen error")
+    }
+}
+
+impl From<rustls::Error> for Error {
+    fn from(value: rustls::Error) -> Self {
+        error!("rustls error: {value}");
+        Error("rustls error")
     }
 }
 

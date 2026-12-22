@@ -1,6 +1,6 @@
 [package]
 name = "atrium"
-version = "1.9.4"
+version = "1.9.5"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 default-run = "atrium"
@@ -32,7 +32,7 @@ http = "1.6.0"
 http-body-util = "0.1.5"
 httpdate = { version = "1.0.4", default-features = false }
 hyper = { version = "1.13.1", default-features = false }
-hyper-rustls = { version = "0.27.10", features = ["aws-lc-rs", "http1", "http2", "tls12", "webpki-tokio"], default-features = false }
+hyper-rustls = { version = "0.27.11", features = ["aws-lc-rs", "http1", "http2", "tls12", "webpki-tokio"], default-features = false }
 hyper-util = { version = "0.1.22", features = ["client-legacy", "http1", "tokio"], default-features = false }
 ipnet = {version = "2.12.3", features = ["std", "serde"], default-features = false }
 jsonwebtoken = { version = "12.0.0", features = ["aws_lc_rs"], default-features = false }
@@ -40,7 +40,7 @@ maxminddb = "0.34.0"
 mime_guess = { default-features = false, version = "2.0.5" }
 oauth2 = { version = "5.0.0", default-features = false }
 percent-encoding = { default-features = false, version = "2.3.2" }
-quick-xml = "0.42.0"
+quick-xml = "0.43.0"
 rand = { default-features = false, version = "0.10.5", features = ["thread_rng"] }
 rcgen = { version = "0.14.12", default-features = false, optional = true, features = ["aws_lc_rs", "crypto", "pem"] }
 rust-embed = { version = "8.14.0", features = ["axum"] }
@@ -55,7 +55,7 @@ serde-saphyr = { version = "3.1.0", default-features = false, features = ["deser
 sha2 = { default-features = false, version = "0.11.3" }
 sysinfo = { default-features = false, version = "0.40.5", features = ["disk", "system"] }
 time = { default-features = false, version = "0.3.55" }
-tokio = { version = "1.54.2", features = ["full"], default-features = false }
+tokio = { version = "1.55.0", features = ["full"], default-features = false }
 tokio-stream = { version = "0.1.19", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false, features = ["rt", "compat"] }
 tower = { default-features = false, version = "0.5.3", features = ["util"] }
