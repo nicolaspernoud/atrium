@@ -92,9 +92,10 @@ pub async fn auth_middleware(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     if let HostType::SkipVerifyReverseApp(app) | HostType::ReverseApp(app) = host_type
-        && insert_authenticated_user_mail_header(&app, user.map(|u| u.0), &mut req).is_err() {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
+        && insert_authenticated_user_mail_header(&app, user.map(|u| u.0), &mut req).is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     next.run(req).await
 }
 
@@ -233,7 +234,11 @@ fn remove_auth_cookie(req: &mut Request<Body>) -> Result<(), InvalidHeaderValue>
         if let Ok(s) = c.to_str() {
             let filtered: Vec<&str> = s
                 .split(';')
-                .filter(|part| !part.trim().contains(AUTH_COOKIE))
+                .filter(|part| {
+                    part.trim()
+                        .split_once('=')
+                        .is_none_or(|(name, _)| name.trim() != AUTH_COOKIE)
+                })
                 .filter(|part| !part.trim().is_empty())
                 .collect();
             if !filtered.is_empty() {
@@ -244,7 +249,8 @@ fn remove_auth_cookie(req: &mut Request<Body>) -> Result<(), InvalidHeaderValue>
     if new_cookies.is_empty() {
         req.headers_mut().remove(COOKIE);
     } else {
-        req.headers_mut().insert(COOKIE, new_cookies.join("; ").parse()?);
+        req.headers_mut()
+            .insert(COOKIE, new_cookies.join("; ").parse()?);
     }
     Ok(())
 }
@@ -263,7 +269,7 @@ fn insert_authenticated_user_mail_header(
             .insert(AUTHENTICATED_USER_MAIL_HEADER, email.parse()?);
     } else {
         req.headers_mut().remove(AUTHENTICATED_USER_MAIL_HEADER);
-    };
+    }
     Ok(())
 }
 

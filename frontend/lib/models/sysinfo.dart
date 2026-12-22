@@ -8,11 +8,11 @@ class SysInfo {
     required this.uptime,
     required this.atriumVersion,
   });
-  late final int totalMemory;
-  late final int usedMemory;
-  late final double cpuUsagePercent;
-  late final int uptime;
-  late final String atriumVersion;
+  final int totalMemory;
+  final int usedMemory;
+  final double cpuUsagePercent;
+  final int uptime;
+  final String atriumVersion;
 
   double get memoryUsage {
     return usedMemory / totalMemory;
@@ -26,13 +26,13 @@ class SysInfo {
     return '${filesize(usedMemory)} / ${filesize(totalMemory)} - ${memoryUsage * 100} %';
   }
 
-  SysInfo.fromJson(Map<String, dynamic> json) {
-    totalMemory = json['total_memory'];
-    usedMemory = json['used_memory'];
-    cpuUsagePercent = json['cpu_usage'];
-    uptime = json['uptime'];
-    atriumVersion = json['atrium_version'];
-  }
+  factory SysInfo.fromJson(Map<String, dynamic> json) => SysInfo(
+    totalMemory: json['total_memory'],
+    usedMemory: json['used_memory'],
+    cpuUsagePercent: json['cpu_usage'],
+    uptime: json['uptime'],
+    atriumVersion: json['atrium_version'],
+  );
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};
@@ -52,10 +52,10 @@ class DiskInfo {
     required this.availableSpace,
     required this.totalSpace,
   });
-  late final String name;
-  late final String mountPoint;
-  late final int availableSpace;
-  late final int totalSpace;
+  final String name;
+  final String mountPoint;
+  final int availableSpace;
+  final int totalSpace;
 
   int get usedSpace {
     return totalSpace - availableSpace;
@@ -69,12 +69,12 @@ class DiskInfo {
     return '${filesize(usedSpace)} / ${filesize(totalSpace)}';
   }
 
-  DiskInfo.fromJson(Map<String, dynamic> json) {
-    name = json['name'];
-    mountPoint = json['mount_point'];
-    availableSpace = json['available_space'];
-    totalSpace = json['total_space'];
-  }
+  factory DiskInfo.fromJson(Map<String, dynamic> json) => DiskInfo(
+    name: json['name'],
+    mountPoint: json['mount_point'],
+    availableSpace: json['available_space'],
+    totalSpace: json['total_space'],
+  );
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};

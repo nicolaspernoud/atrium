@@ -1,6 +1,6 @@
 import 'package:atrium/components/adaptive_drag.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -192,5 +192,117 @@ void main() {
 
     await gesture.up();
     await tester.pumpAndSettle();
+  });
+
+  group('AdaptiveDraggable mouse hold-to-drag', () {
+    Widget buildMouseDraggable(void Function() onDragStarted) {
+      return MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: AdaptiveDraggable<String>(
+              data: 'file 0',
+              onDragStarted: onDragStarted,
+              feedback: const Material(
+                color: Colors.white,
+                child: Padding(
+                  padding: EdgeInsets.all(8),
+                  child: Text('dragging'),
+                ),
+              ),
+              child: const ColoredBox(
+                color: Colors.white,
+                child: SizedBox(
+                  width: 200,
+                  height: 48,
+                  child: Center(child: Text('file 0')),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('a quick mouse press and move does not start a drag', (
+      tester,
+    ) async {
+      bool dragStarted = false;
+      await tester.pumpWidget(
+        buildMouseDraggable(() {
+          dragStarted = true;
+        }),
+      );
+
+      final Offset center = tester.getCenter(find.text('file 0'));
+      final gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      // A click with a slight jitter: move a little, but do not hold still.
+      await gesture.moveBy(const Offset(5, 0));
+      await tester.pump(kMouseDragHoldDelay ~/ 2);
+      expect(dragStarted, isFalse);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(dragStarted, isFalse);
+    });
+
+    testWidgets('holding a mouse pointer for the hold delay starts a drag', (
+      tester,
+    ) async {
+      bool dragStarted = false;
+      await tester.pumpWidget(
+        buildMouseDraggable(() {
+          dragStarted = true;
+        }),
+      );
+
+      final Offset center = tester.getCenter(find.text('file 0'));
+      final gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      // Rest the mouse for the full hold delay without moving.
+      await tester.pump(
+        kMouseDragHoldDelay + const Duration(milliseconds: 100),
+      );
+      await tester.pump();
+      expect(dragStarted, isTrue);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('moving past the hold slop cancels the pending drag', (
+      tester,
+    ) async {
+      bool dragStarted = false;
+      await tester.pumpWidget(
+        buildMouseDraggable(() {
+          dragStarted = true;
+        }),
+      );
+
+      final Offset center = tester.getCenter(find.text('file 0'));
+      final gesture = await tester.startGesture(
+        center,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pump();
+      // Move well past the hold slop, then rest past the delay.
+      await gesture.moveBy(const Offset(50, 0));
+      await tester.pump();
+      await tester.pump(
+        kMouseDragHoldDelay + const Duration(milliseconds: 100),
+      );
+      await tester.pump();
+      expect(dragStarted, isFalse);
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+    });
   });
 }

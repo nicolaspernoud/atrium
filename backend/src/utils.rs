@@ -1,18 +1,18 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use http::StatusCode;
 use rand::{RngExt, distr::Alphanumeric, rng};
+use serde::{Deserialize, de};
+use trim_in_place::TrimInPlace;
 
-pub fn random_string(size: usize) -> std::string::String {
+pub fn random_string(size: usize) -> String {
     rng()
         .sample_iter(&Alphanumeric)
         .take(size)
         .map(char::from)
         .collect()
 }
-
-use serde::{Deserialize, de};
-pub use trim_in_place::*;
 
 pub fn string_trim<'de, D>(d: D) -> Result<String, D::Error>
 where
@@ -36,30 +36,28 @@ where
     Ok(de_string)
 }
 
+fn trim_and_filter_vec(vec: Vec<String>) -> Vec<String> {
+    vec.into_iter()
+        .map(|mut s| {
+            s.trim_in_place();
+            s
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
 pub fn vec_trim_remove_empties<'de, D>(d: D) -> Result<Vec<String>, D::Error>
 where
     D: de::Deserializer<'de>,
 {
-    let mut de_vec: Vec<String> = Vec::deserialize(d)?;
-    de_vec = de_vec
-        .iter_mut()
-        .map(|s| s.trim_in_place().to_owned())
-        .filter(|s| !s.is_empty())
-        .collect();
-    Ok(de_vec)
+    Ok(trim_and_filter_vec(Vec::<String>::deserialize(d)?))
 }
 
 pub fn option_vec_trim_remove_empties<'de, D>(d: D) -> Result<Option<Vec<String>>, D::Error>
 where
     D: de::Deserializer<'de>,
 {
-    let de_vec: Option<Vec<String>> = Option::deserialize(d)?;
-    Ok(de_vec.map(|mut e| {
-        e.iter_mut()
-            .map(|s| s.trim_in_place().to_owned())
-            .filter(|s| !s.is_empty())
-            .collect()
-    }))
+    Ok(Option::<Vec<String>>::deserialize(d)?.map(trim_and_filter_vec))
 }
 
 pub(crate) fn is_default<T: Default + PartialEq>(t: &T) -> bool {
@@ -70,33 +68,31 @@ const QUERY_ERROR: (StatusCode, &str) = (StatusCode::BAD_REQUEST, "query is empt
 
 pub fn query_pairs_or_error(
     query: Option<&str>,
-) -> Result<std::collections::HashMap<String, String>, (StatusCode, &'static str)> {
+) -> Result<HashMap<String, String>, (StatusCode, &'static str)> {
     let query = query.ok_or(QUERY_ERROR)?;
     if query.is_empty() {
         return Err(QUERY_ERROR);
     }
-    let ooq = extract_query_pairs(query);
-    Ok(ooq)
+    Ok(extract_query_pairs(query))
 }
 
 pub fn extract_query_pairs(query: &str) -> HashMap<String, String> {
-    let mut ooq = std::collections::HashMap::new();
+    let mut pairs = HashMap::new();
     for keyvalue in query.split('&') {
-        let mut kv = keyvalue.splitn(2, '=');
-        let key = kv.next().unwrap_or("");
-        let value = kv.next().unwrap_or("");
+        let (key, value) = keyvalue.split_once('=').unwrap_or((keyvalue, ""));
         let key = urlencoding::decode(key).map_or_else(|_| key.to_string(), |s| s.into_owned());
-        let value = urlencoding::decode(value).map_or_else(|_| value.to_string(), |s| s.into_owned());
-        ooq.insert(key, value);
+        let value =
+            urlencoding::decode(value).map_or_else(|_| value.to_string(), |s| s.into_owned());
+        pairs.insert(key, value);
     }
-    ooq
+    pairs
 }
 
 pub fn select_entries_by_value(
     hashmap: &HashMap<String, String>,
     values_to_select: Vec<&str>,
 ) -> Vec<String> {
-    let values_set: std::collections::HashSet<&str> = values_to_select.into_iter().collect();
+    let values_set: HashSet<&str> = values_to_select.into_iter().collect();
     hashmap
         .iter()
         .filter(|(_, value)| values_set.contains(value.as_str()))
@@ -107,8 +103,6 @@ pub fn select_entries_by_value(
 // Source - https://stackoverflow.com/a/78500639
 // Posted by Arri, modified by community. See post 'Timeline' for change history
 // Retrieved 2026-03-21, License - CC BY-SA 4.0
-
-use std::path::{Path, PathBuf};
 
 fn normalize_path(path: &Path) -> Option<PathBuf> {
     let mut test_path = PathBuf::new();
@@ -126,38 +120,28 @@ fn normalize_path(path: &Path) -> Option<PathBuf> {
     Some(test_path)
 }
 
-pub fn is_path_within_base(path: &Path, base: &Path) -> bool {
-    let path_buf = std::fs::canonicalize(path).unwrap_or_else(|_| {
+fn resolve_path(path: &Path) -> PathBuf {
+    std::fs::canonicalize(path).unwrap_or_else(|_| {
         if path.is_absolute() {
             path.to_path_buf()
         } else {
             std::env::current_dir().map_or_else(|_| path.to_path_buf(), |d| d.join(path))
         }
-    });
-    let base_buf = std::fs::canonicalize(base).unwrap_or_else(|_| {
-        if base.is_absolute() {
-            base.to_path_buf()
-        } else {
-            std::env::current_dir().map_or_else(|_| base.to_path_buf(), |d| d.join(base))
-        }
-    });
-    if let (Some(norm_path), Some(norm_base)) = (normalize_path(&path_buf), normalize_path(&base_buf))
-    {
-        norm_path.starts_with(norm_base)
-    } else {
-        false
+    })
+}
+
+pub fn is_path_within_base(path: &Path, base: &Path) -> bool {
+    let path_buf = resolve_path(path);
+    let base_buf = resolve_path(base);
+    match (normalize_path(&path_buf), normalize_path(&base_buf)) {
+        (Some(norm_path), Some(norm_base)) => norm_path.starts_with(norm_base),
+        _ => false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
-
-    use crate::utils::{
-        option_string_trim, option_vec_trim_remove_empties, query_pairs_or_error,
-        select_entries_by_value, string_trim, vec_trim_remove_empties,
-    };
     use serde::Deserialize;
 
     #[test]

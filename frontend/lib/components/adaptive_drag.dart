@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 /// Grey highlight for drop targets, readable in both light and dark modes.
@@ -36,10 +36,20 @@ double? dragAutoScrollOffset(
   return null;
 }
 
-/// A [LongPressDraggable] that starts the drag immediately on press and
-/// move for precise pointers (mouse), like a common file manager, while
-/// still requiring a long press for touch pointers so that the list can
-/// be scrolled.
+/// How long a mouse pointer must rest, with the button held, before
+/// drag-and-drop mode engages. Without this, a mouse press that moves even a
+/// pixel (a click with hand jitter) would start dragging the file.
+const Duration kMouseDragHoldDelay = Duration(milliseconds: 100);
+
+/// How far (logical pixels) a resting mouse pointer may drift before the
+/// pending drag is cancelled. The default mouse hit slop is only 1px, which
+/// is too tight to hold still, so this is wider to tolerate small jitters.
+const double kMouseDragHoldSlop = 18.0;
+
+/// A [LongPressDraggable] that waits for the pointer to rest before the drag
+/// starts, for both touch and mouse pointers. This keeps touch drags working
+/// as scroll gestures and prevents a mouse click with slight jitter from
+/// accidentally dragging a file; a deliberate drag needs a brief hold.
 class AdaptiveDraggable<T extends Object> extends LongPressDraggable<T> {
   const AdaptiveDraggable({
     super.key,
@@ -74,10 +84,14 @@ class _AdaptiveDragGestureRecognizer extends DelayedMultiDragGestureRecognizer {
   @override
   MultiDragPointerState createNewPointerState(PointerDownEvent event) {
     if (event.kind == PointerDeviceKind.mouse) {
-      return _ImmediateMultiDragPointerState(
+      // A mouse press must rest for [kMouseDragHoldDelay] before drag mode
+      // engages, so a click with a slight jitter does not start dragging.
+      return _LongPressMultiDragPointerState(
         event.position,
+        kMouseDragHoldDelay,
         event.kind,
         gestureSettings,
+        hitSlop: kMouseDragHoldSlop,
       );
     }
     return _LongPressMultiDragPointerState(
@@ -89,41 +103,26 @@ class _AdaptiveDragGestureRecognizer extends DelayedMultiDragGestureRecognizer {
   }
 }
 
-/// Starts the drag as soon as the pointer moves past the hit slop, so a
-/// mouse press followed by any movement drags right away.
-class _ImmediateMultiDragPointerState extends MultiDragPointerState {
-  _ImmediateMultiDragPointerState(
-    super.initialPosition,
-    super.kind,
-    super.gestureSettings,
-  );
-
-  @override
-  void checkForResolutionAfterMove() {
-    if (pendingDelta!.distance > computeHitSlop(kind, gestureSettings)) {
-      resolve(GestureDisposition.accepted);
-    }
-  }
-
-  @override
-  void accepted(GestureMultiDragStartCallback starter) {
-    starter(initialPosition);
-  }
-}
-
 /// Requires the pointer to be held still for the delay before the drag
-/// starts, so that touch drags keep working as scroll gestures.
+/// starts, so that touch drags keep working as scroll gestures and a mouse
+/// click with slight jitter does not start a drag.
 class _LongPressMultiDragPointerState extends MultiDragPointerState {
   _LongPressMultiDragPointerState(
     super.initialPosition,
     this.delay,
     super.kind,
-    super.gestureSettings,
-  ) {
+    super.gestureSettings, {
+    this.hitSlop,
+  }) {
     _timer = Timer(delay, _delayPassed);
   }
 
   final Duration delay;
+
+  /// Overrides [computeHitSlop] for this pointer, e.g. to tolerate more
+  /// movement while a mouse rests before the drag starts.
+  final double? hitSlop;
+
   Timer? _timer;
   GestureMultiDragStartCallback? _starter;
 
@@ -157,7 +156,8 @@ class _LongPressMultiDragPointerState extends MultiDragPointerState {
       // Accepted by the arena but the drag has not started yet
       return;
     }
-    if (pendingDelta!.distance > computeHitSlop(kind, gestureSettings)) {
+    if (pendingDelta!.distance >
+        (hitSlop ?? computeHitSlop(kind, gestureSettings))) {
       resolve(GestureDisposition.rejected);
       _ensureTimerStopped();
     }

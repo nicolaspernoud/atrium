@@ -1,8 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
-// Update from https://raw.githubusercontent.com/flutter/flutter/master/packages/flutter/lib/src/material/icons.dartconst
+// Update from https://raw.githubusercontent.com/flutter/flutter/master/packages/flutter/lib/src/material/icons.dart
 
-Map<String, IconData> roundedIcons = {
+const Map<String, IconData> roundedIcons = {
   "abc": Icons.abc_rounded,
   "ac_unit": Icons.ac_unit_rounded,
   "access_alarm": Icons.access_alarm_rounded,
@@ -367,8 +367,8 @@ Map<String, IconData> roundedIcons = {
   "cloud": Icons.cloud_rounded,
   "cloud_sync": Icons.cloud_sync_rounded,
   "cloud_upload": Icons.cloud_upload_rounded,
-  "co_present": Icons.co_present_rounded,
   "co2": Icons.co2_rounded,
+  "co_present": Icons.co_present_rounded,
   "code_off": Icons.code_off_rounded,
   "code": Icons.code_rounded,
   "coffee_maker": Icons.coffee_maker_rounded,
@@ -2184,6 +2184,7 @@ Map<String, IconData> roundedIcons = {
   "wifi_protected_setup": Icons.wifi_protected_setup_rounded,
   "wifi": Icons.wifi_rounded,
   "wifi_tethering_error": Icons.wifi_tethering_error_rounded,
+  "wifi_tethering_error_rounded": Icons.wifi_tethering_error_rounded_rounded,
   "wifi_tethering_off": Icons.wifi_tethering_off_rounded,
   "wifi_tethering": Icons.wifi_tethering_rounded,
   "wind_power": Icons.wind_power_rounded,
@@ -2207,5 +2208,5 @@ Map<String, IconData> roundedIcons = {
   "zoom_in_map": Icons.zoom_in_map_rounded,
   "zoom_in": Icons.zoom_in_rounded,
   "zoom_out_map": Icons.zoom_out_map_rounded,
-  "zoom_out": Icons.zoom_out_rounded
+  "zoom_out": Icons.zoom_out_rounded,
 };

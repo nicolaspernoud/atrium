@@ -1,4 +1,5 @@
 use crate::configuration::{Config, HostType};
+use crate::hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
 #[cfg(target_os = "linux")]
 use crate::jail::Jail;
 use axum::{body::Body, extract::FromRef};
@@ -6,14 +7,13 @@ use axum_extra::extract::cookie::Key;
 use http::Request;
 use hyper::Response;
 use hyper::body::Incoming;
-use crate::hyper_hickory::{TokioHickoryHttpConnector, TokioHickoryResolver};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::rt::TokioExecutor;
 use maxminddb::Reader;
-use rustls::ClientConfig;
+use rustls::{ClientConfig, crypto::CryptoProvider};
 use std::{
     collections::HashMap,
-    sync::{Arc, OnceLock, LazyLock},
+    sync::{Arc, LazyLock, OnceLock},
 };
 use tracing::warn;
 
@@ -26,7 +26,7 @@ pub(crate) type UpgradedConnectionsSemaphore = Arc<tokio::sync::Semaphore>;
 
 pub(crate) static CONFIG_FILE_LOCK: LazyLock<ConfigLock> =
     LazyLock::new(|| Arc::new(tokio::sync::Mutex::new(())));
-    
+
 pub struct Client(
     pub hyper_util::client::legacy::Client<HttpsConnector<TokioHickoryHttpConnector>, Body>,
 );
@@ -74,7 +74,10 @@ impl AppState {
                 MAXMIND_READER.get_or_init(|| r);
             }
             Err(e) => {
-                warn!("Could not open GeoLite2-City.mmdb: {}, GeoIP lookups will be disabled", e);
+                warn!(
+                    "Could not open GeoLite2-City.mmdb: {}, GeoIP lookups will be disabled",
+                    e
+                );
             }
         }
 
@@ -215,7 +218,12 @@ impl FromRef<AppState> for crate::OptionalJail {
 pub fn get_rustls_config_dangerous() -> ClientConfig {
     let empty_store = rustls::RootCertStore::empty();
 
-    let mut config = ClientConfig::builder()
+    let provider = CryptoProvider::get_default()
+        .expect("defaut provider not installed")
+        .clone();
+    let mut config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("protocols compatibles with default provider")
         .with_root_certificates(empty_store)
         .with_no_client_auth();
 

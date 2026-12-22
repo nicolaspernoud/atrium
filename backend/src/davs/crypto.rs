@@ -1,4 +1,4 @@
-use super::errors::{CryptoError, DavFileError};
+use super::errors::DavFileError;
 use aead_stream::{NewStream, StreamBE32, StreamPrimitive};
 use chacha20poly1305::{XChaCha20Poly1305, aead::KeyInit};
 use std::error::Error;
@@ -121,7 +121,7 @@ impl Cipher for XChaCha20Poly1305Cipher {
     ) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
         self.stream_encryptor
             .encrypt(chunk_idx, is_last, plaintext)
-            .map_err(|e| Box::new(CryptoError(e)) as Box<dyn Error + Send + Sync>)
+            .map_err(|e| Box::new(e) as Box<dyn Error + Send + Sync>)
     }
 
     fn decrypt(
@@ -132,7 +132,7 @@ impl Cipher for XChaCha20Poly1305Cipher {
     ) -> Result<Vec<u8>, Box<dyn Error + Send + Sync>> {
         self.stream_encryptor
             .decrypt(chunk_idx, is_last, ciphertext)
-            .map_err(|e| Box::new(CryptoError(e)) as Box<dyn Error + Send + Sync>)
+            .map_err(|e| Box::new(e) as Box<dyn Error + Send + Sync>)
     }
 
     fn plain_chunk_size(&self) -> usize {

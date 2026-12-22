@@ -1,7 +1,7 @@
 use atrium::{
+    auth::User,
     configuration::{Config, OpenIdConfig},
     mocks::mock_oauth2_server,
-    auth::User,
 };
 use hyper::StatusCode;
 use tokio::net::TcpListener;

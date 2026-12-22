@@ -4,8 +4,7 @@ import 'package:atrium/globals.dart';
 import 'package:atrium/i18n.dart';
 import 'package:dio/dio.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,8 +12,9 @@ import 'package:webdav_client/webdav_client.dart' as webdav;
 import 'package:webview_cookie_manager_plus/webview_cookie_manager_plus.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
-const MethodChannel _fileExplorerChannel =
-    MethodChannel('fr.ninico.atrium/file_explorer');
+const MethodChannel _fileExplorerChannel = MethodChannel(
+  'fr.ninico.atrium/file_explorer',
+);
 
 Future<void> openFileInExplorer(String filePath) async {
   if (Platform.isAndroid) {
@@ -73,7 +73,7 @@ class NotificationsPlugin {
     }
   }
 
-  Future showSimpleNotification(String title, String message) async {
+  Future<void> showSimpleNotification(String title, String message) async {
     var androidPlatformChannelSpecifics = const AndroidNotificationDetails(
       'atrium-id',
       'atrium',
@@ -95,7 +95,7 @@ class NotificationsPlugin {
     );
   }
 
-  Future showProgressNotification(
+  Future<void> showProgressNotification(
     String title,
     String body,
     int progressId,
@@ -188,7 +188,7 @@ Future<void> download(
   );
 }
 
-Future webDownload(String url, String fileName) async {
+Future<void> webDownload(String url, String fileName) async {
   final dio = Dio();
   dio.interceptors.add(InterceptorsWrapper());
   try {
@@ -219,9 +219,7 @@ Future webDownload(String url, String fileName) async {
       ),
     );
   } catch (e) {
-    if (kDebugMode) {
-      print(e);
-    }
+    debugPrint('$e');
   }
 }
 

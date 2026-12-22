@@ -8,22 +8,22 @@ class UserModel {
     this.email = "",
   });
 
-  late String login;
-  late String password;
-  late List<String> roles;
-  late String givenName;
-  late String familyName;
-  late String email;
+  String login;
+  String password;
+  List<String> roles;
+  String givenName;
+  String familyName;
+  String email;
   bool isDeleting = false;
 
-  UserModel.fromJson(Map<String, dynamic> json) {
-    login = json['login'];
-    password = json['password'];
-    roles = List.castFrom<dynamic, String>(json['roles']);
-    givenName = json['info']?['given_name'] ?? "";
-    familyName = json['info']?['family_name'] ?? "";
-    email = json['info']?['email'] ?? "";
-  }
+  factory UserModel.fromJson(Map<String, dynamic> json) => UserModel(
+    login: json['login'],
+    password: json['password'],
+    roles: List.castFrom<dynamic, String>(json['roles']),
+    givenName: json['info']?['given_name'] ?? "",
+    familyName: json['info']?['family_name'] ?? "",
+    email: json['info']?['email'] ?? "",
+  );
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};

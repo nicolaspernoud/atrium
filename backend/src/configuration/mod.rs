@@ -1,19 +1,22 @@
 use crate::{
-    apps::{App, AppWithUri},
+    apps::App,
     appstate::{ConfigMap, ConfigState},
     auth::User,
     davs::model::Dav,
     errors::Error,
-    extract,
     oauth2::{RolesMap, openid_configuration},
     utils::{is_default, option_string_trim, string_trim},
 };
-use axum::extract::{FromRef, FromRequestParts, OptionalFromRequestParts};
-use http::request::Parts;
 use hyper::StatusCode;
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
-use std::{collections::HashMap, convert::Infallible, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
+
+mod host_type;
+
+pub(crate) use host_type::trim_host;
+pub use host_type::{HostType, Service};
+use host_type::{app_to_host_type, filter_services, resolve_alias};
 
 fn http_port() -> u16 {
     8080
@@ -194,16 +197,11 @@ impl Config {
     }
 
     pub fn full_domain(&self) -> String {
-        format!(
-            "{s}://{h}{p}",
-            s = self.scheme(),
-            h = self.domain,
-            p = (if self.tls_mode == TlsMode::No {
-                format!(":{}", self.http_port)
-            } else {
-                "".to_owned()
-            })
-        )
+        if self.tls_mode == TlsMode::No {
+            format!("{}://{}:{}", self.scheme(), self.domain, self.http_port)
+        } else {
+            format!("{}://{}", self.scheme(), self.domain)
+        }
     }
 
     pub fn domains(&self) -> Vec<String> {
@@ -245,11 +243,7 @@ pub async fn load_config(config_file: &str) -> Result<(ConfigState, ConfigMap), 
     if is_default(&config.domain) {
         config.domain = config.hostname.clone();
     };
-    let port = if config.tls_mode.is_secure() {
-        None
-    } else {
-        Some(config.http_port)
-    };
+    let port = (!config.tls_mode.is_secure()).then_some(config.http_port);
     // If OpenID configuration url is set, override the auth, token and userinfo urls with the one gotten from the configuration url
     openid_configuration(&mut config.openid_config).await;
     let mut hashmap: HashMap<String, HostType> =
@@ -287,7 +281,7 @@ pub async fn load_config(config_file: &str) -> Result<(ConfigState, ConfigMap), 
     // Insert apps aliases
     for app in filter_services(&config.apps, &config.hostname, &config.domain) {
         let host = trim_host(&app.host);
-        for alias in app.alias.as_ref().unwrap_or(&Vec::new()) {
+        for alias in app.alias.as_deref().unwrap_or(&[]) {
             hashmap.insert(
                 resolve_alias(alias, &host, &config.hostname),
                 app_to_host_type(app, port),
@@ -295,37 +289,6 @@ pub async fn load_config(config_file: &str) -> Result<(ConfigState, ConfigMap), 
         }
     }
     Ok((Arc::new(config), Arc::new(hashmap)))
-}
-
-pub(crate) fn trim_host(host: &str) -> String {
-    host.split_once('.').unwrap_or((host, "")).0.to_owned()
-}
-
-pub(crate) fn resolve_alias(alias: &str, host: &str, hostname: &str) -> String {
-    if let Some(prefix) = alias.strip_suffix('.') {
-        format!("{}.{}.{}", prefix, host, hostname)
-    } else {
-        format!("{}.{}", alias, hostname)
-    }
-}
-
-fn app_to_host_type(app: &App, port: Option<u16>) -> HostType {
-    if app.is_proxy {
-        let app_with_uri = match AppWithUri::try_from_app(app.clone(), port) {
-            Ok(a) => a,
-            Err(e) => {
-                tracing::error!("Failed to parse app target for {}: {:?}", app.name, e);
-                // Return a static app as a fallback to avoid panics
-                return HostType::StaticApp(app.clone());
-            }
-        };
-        if app.insecure_skip_verify {
-            return HostType::SkipVerifyReverseApp(Box::new(app_with_uri));
-        }
-        HostType::ReverseApp(Box::new(app_with_uri))
-    } else {
-        HostType::StaticApp(app.clone())
-    }
 }
 
 pub async fn config_or_error(config_file: &str) -> Result<Config, (StatusCode, &'static str)> {
@@ -336,126 +299,6 @@ pub async fn config_or_error(config_file: &str) -> Result<Config, (StatusCode, &
         )
     })?;
     Ok(config)
-}
-
-pub trait Service {
-    fn host(&self) -> &str;
-}
-
-impl Service for App {
-    fn host(&self) -> &str {
-        &self.host
-    }
-}
-
-impl Service for Dav {
-    fn host(&self) -> &str {
-        &self.host
-    }
-}
-
-fn filter_services<'a, T: Service + 'a>(
-    services: &'a [T],
-    hostname: &'a str,
-    domain: &'a str,
-) -> impl Iterator<Item = &'a T> {
-    services.iter().filter(move |s| {
-        if hostname == domain {
-            // If domain == hostname, we keep all the apps that do not contain another hostname
-            !s.host().contains(hostname)
-        } else {
-            // else we keep only the apps that DO contain another hostname (a subdomain)
-            s.host().contains(hostname)
-        }
-    })
-}
-
-#[derive(PartialEq, Eq, Debug, Clone)]
-pub enum HostType {
-    StaticApp(App),
-    ReverseApp(Box<AppWithUri>),
-    SkipVerifyReverseApp(Box<AppWithUri>),
-    Dav(Dav),
-}
-
-impl HostType {
-    pub fn host(&self) -> &str {
-        match self {
-            HostType::SkipVerifyReverseApp(app) | HostType::ReverseApp(app) => &app.inner.host,
-            HostType::Dav(dav) => &dav.host,
-            HostType::StaticApp(app) => &app.host,
-        }
-    }
-
-    pub fn roles(&self) -> &Vec<String> {
-        match self {
-            HostType::ReverseApp(app) | HostType::SkipVerifyReverseApp(app) => &app.inner.roles,
-            HostType::Dav(dav) => &dav.roles,
-            HostType::StaticApp(app) => &app.roles,
-        }
-    }
-
-    pub fn secured(&self) -> bool {
-        match self {
-            HostType::ReverseApp(app) | HostType::SkipVerifyReverseApp(app) => app.inner.secured,
-            HostType::Dav(dav) => dav.secured,
-            HostType::StaticApp(app) => app.secured,
-        }
-    }
-
-    pub fn inject_security_headers(&self) -> bool {
-        match self {
-            HostType::SkipVerifyReverseApp(app) | HostType::ReverseApp(app) => {
-                app.inner.inject_security_headers
-            }
-            HostType::Dav(_dav) => true,
-            HostType::StaticApp(app) => app.inject_security_headers,
-        }
-    }
-}
-
-impl<S> FromRequestParts<S> for HostType
-where
-    S: Send + Sync,
-    ConfigMap: FromRef<S>,
-{
-    type Rejection = StatusCode;
-
-    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
-        let configmap = ConfigMap::from_ref(state);
-
-        let host = <extract::Host as FromRequestParts<S>>::from_request_parts(parts, state)
-            .await
-            .map_err(|_| StatusCode::NOT_FOUND)?;
-
-        // Work out where to target to
-        let target = configmap
-            .get(host.hostname())
-            .ok_or(())
-            .map_err(|_| StatusCode::NOT_FOUND)?;
-        let target = (*target).clone();
-
-        Ok(target)
-    }
-}
-
-impl<S> OptionalFromRequestParts<S> for HostType
-where
-    S: Send + Sync,
-    ConfigMap: FromRef<S>,
-{
-    type Rejection = Infallible;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        state: &S,
-    ) -> Result<Option<Self>, Self::Rejection> {
-        Ok(
-            <HostType as FromRequestParts<S>>::from_request_parts(parts, state)
-                .await
-                .ok(),
-        )
-    }
 }
 
 #[cfg(test)]

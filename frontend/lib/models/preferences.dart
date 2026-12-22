@@ -3,12 +3,12 @@ import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb, debugPrint;
 import 'package:atrium/models/explore_config.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-var urlRegExp = RegExp(r"(https|http)?(:\/\/)?([^:]*):?(\d*)?");
+final urlRegExp = RegExp(r"(https|http)?(:\/\/)?([^:]*):?(\d*)?");
 
 class Preferences with LocalFilePersister {
   Preferences();
@@ -101,7 +101,7 @@ class Preferences with LocalFilePersister {
   }
 
   @override
-  fromJson(String source) {
+  void fromJson(String source) {
     Map settingsMap = jsonDecode(source);
     _hostname = settingsMap['hostname'];
     _username = settingsMap['username'];
@@ -159,8 +159,9 @@ mixin LocalFilePersister {
         String contents = await file.readAsString();
         fromJson(contents);
       } catch (e) {
-        // ignore: avoid_print
-        print("data could not be loaded from file, defaulting to new data");
+        debugPrint(
+          "data could not be loaded from file, defaulting to new data",
+        );
       }
     }
   }

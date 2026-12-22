@@ -71,91 +71,80 @@ pub async fn onlyoffice_page(
     let mtime = ooq.get("mtime").ok_or(QUERY_ERROR)?;
     let oo_user = ooq.get("user").ok_or(QUERY_ERROR)?;
 
-    if let Some(server) = &config.onlyoffice_config.as_ref().map(|c| c.server.clone()) {
-        let template_asset = Assets::get("onlyoffice/index.tmpl")
-            .ok_or(ErrResponse::S500("couldn't read onlyoffice template file"))?;
-        let template = std::str::from_utf8(template_asset.data.as_ref())
-            .map_err(|_| ErrResponse::S500("onlyoffice template is not valid utf8"))?;
-        let title = config
-            .onlyoffice_config
-            .as_ref()
-            .ok_or(ErrResponse::S500("could not get onlyoffice configuration"))?
-            .title
-            .as_ref()
-            .unwrap_or(&"AtriumOffice".to_owned())
-            .to_owned();
-        let path = std::path::Path::new(file);
-        let extension = path
-            .extension()
+    let Some(onlyoffice_config) = &config.onlyoffice_config else {
+        return Ok(Html("OnlyOffice is not fully configured !".to_owned()));
+    };
+
+    let template_asset = Assets::get("onlyoffice/index.tmpl")
+        .ok_or(ErrResponse::S500("couldn't read onlyoffice template file"))?;
+    let template = std::str::from_utf8(template_asset.data.as_ref())
+        .map_err(|_| ErrResponse::S500("onlyoffice template is not valid utf8"))?;
+    let title = onlyoffice_config
+        .title
+        .as_deref()
+        .unwrap_or("AtriumOffice")
+        .to_owned();
+    let path = std::path::Path::new(file);
+    let extension = path
+        .extension()
+        .unwrap_or_default()
+        .to_str()
+        .unwrap_or_default();
+    let filename = urlencoding::decode(
+        path.file_stem()
             .unwrap_or_default()
             .to_str()
-            .unwrap_or_default();
-        let filename = urlencoding::decode(
-            path.file_stem()
-                .unwrap_or_default()
-                .to_str()
-                .unwrap_or_default(),
-        )
-        .map_err(|_| QUERY_ERROR)?;
-        let url = format!("{file}?token={share_token}");
+            .unwrap_or_default(),
+    )
+    .map_err(|_| QUERY_ERROR)?;
+    let url = format!("{file}?token={share_token}");
 
-        let key = Sha256::digest(format!("{file}{mtime}"))
-            .iter()
-            .map(|b| format!("{:02x}", b))
-            .collect::<String>();
+    let key = Sha256::digest(format!("{file}{mtime}"))
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect::<String>();
 
-        let mut ooconf = OnlyOfficeConfiguration {
-            document: Document {
-                file_type: extension,
-                key: &key,
-                title: &filename,
-                url: &url,
+    let mut ooconf = OnlyOfficeConfiguration {
+        document: Document {
+            file_type: extension,
+            key: &key,
+            title: &filename,
+            url: &url,
+        },
+        editor_config: EditorConfig {
+            lang: "fr-FR",
+            callback_url: &format!("{}/onlyoffice/save?{}", config.full_domain(), url),
+            customization: Customization { autosave: false },
+            user: OOUser {
+                id: oo_user,
+                name: oo_user,
             },
-            editor_config: EditorConfig {
-                lang: "fr-FR",
-                callback_url: &format!("{}/onlyoffice/save?{}", config.full_domain(), url),
-                customization: Customization { autosave: false },
-                user: OOUser {
-                    id: oo_user,
-                    name: oo_user,
-                },
-            },
-            token: "",
-        };
+        },
+        token: "",
+    };
 
-        let j = serde_json::to_string(&ooconf).map_err(ooconf_to_json_error)?;
+    let j = serde_json::to_string(&ooconf).map_err(ooconf_to_json_error)?;
 
-        let token = encode(
-            &Header::default(),
-            &j,
-            &EncodingKey::from_secret(
-                config
-                    .onlyoffice_config
-                    .as_ref()
-                    .ok_or(ErrResponse::S500("could not get onlyoffice configuration"))?
-                    .jwt_secret
-                    .as_ref(),
+    let token = encode(
+        &Header::default(),
+        &j,
+        &EncodingKey::from_secret(onlyoffice_config.jwt_secret.as_bytes()).map_err(|_| {
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "couldn't get encoding key from secret",
             )
-            .map_err(|_| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "couldn't get encoding key from secret",
-                )
-            })?,
-        )
-        .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "couldn't sign JWT"))?;
+        })?,
+    )
+    .map_err(|_| (StatusCode::INTERNAL_SERVER_ERROR, "couldn't sign JWT"))?;
 
-        ooconf.token = &token;
-        let j = serde_json::to_string(&ooconf).map_err(ooconf_to_json_error)?;
+    ooconf.token = &token;
+    let j = serde_json::to_string(&ooconf).map_err(ooconf_to_json_error)?;
 
-        let response = template
-            .replace("{{.Title}}", &title)
-            .replace("{{.OnlyOfficeServer}}", server)
-            .replace("{{.OnlyOfficeConfiguration}}", &j);
-        Ok(Html(response))
-    } else {
-        Ok(Html("OnlyOffice is not fully configured !".to_owned()))
-    }
+    let response = template
+        .replace("{{.Title}}", &title)
+        .replace("{{.OnlyOfficeServer}}", &onlyoffice_config.server)
+        .replace("{{.OnlyOfficeConfiguration}}", &j);
+    Ok(Html(response))
 }
 
 fn ooconf_to_json_error(_: serde_json::Error) -> ErrResponse {

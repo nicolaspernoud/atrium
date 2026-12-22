@@ -5,10 +5,12 @@ import 'package:atrium/components/users_list.dart';
 import 'package:atrium/components/welcome_screen.dart';
 import 'package:atrium/models/dav.dart';
 import 'package:atrium/models/explore_config.dart';
+import 'package:atrium/theme.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:atrium/i18n.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart'
+    hide GlobalMaterialLocalizations;
 import 'package:provider/provider.dart';
 
 import 'components/apps_list.dart';
@@ -30,7 +32,19 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       builder: (context, child) {
-        return SafeArea(top: false, bottom: true, child: child!);
+        return SafeArea(
+          top: false,
+          bottom: true,
+          // Legacy packages (flutter_colorpicker, pdfx) still render with
+          // package:flutter/material; bridge the material_ui theme and
+          // localizations so their Theme.of/MaterialLocalizations.of resolve
+          // against this app's theme instead of a fallback one. This is the
+          // official migration utility (material_ui README Step 3); it is
+          // intentionally deprecated as a temporary aid, so the info is
+          // expected and removed once those dependencies migrate.
+          // ignore: deprecated_member_use
+          child: MaterialUiCompatibilityBridge(child: child!),
+        );
       },
       title: 'atrium',
       home: const HomePage(),
@@ -41,31 +55,8 @@ class MyApp extends StatelessWidget {
       ],
       supportedLocales: const [Locale('en', ''), Locale('fr', '')],
       themeMode: ThemeMode.system,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.indigo,
-          surface: Colors.grey.shade50,
-          surfaceTint: Colors.white,
-        ),
-        cardTheme: const CardThemeData(elevation: 2),
-        appBarTheme: AppBarTheme(
-          backgroundColor: Colors.indigo,
-          foregroundColor: Colors.grey.shade50,
-          elevation: 4,
-          shadowColor: Theme.of(context).shadowColor,
-        ),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.indigo,
-          brightness: Brightness.dark,
-        ),
-        cardTheme: const CardThemeData(elevation: 2),
-        appBarTheme: const AppBarTheme(
-          backgroundColor: Colors.indigo,
-          elevation: 4,
-        ),
-      ),
+      theme: buildLightTheme(context),
+      darkTheme: buildDarkTheme(),
     );
   }
 }

@@ -1,8 +1,8 @@
 use crate::{
     appstate::{ConfigState, MAXMIND_READER},
+    auth::{ADMINS_ROLE, User, UserInfo, create_user_cookie, user_to_token},
     configuration::OpenIdConfig,
     errors::ErrResponse,
-    auth::{ADMINS_ROLE, User, UserInfo, create_user_cookie, user_to_token},
     utils::select_entries_by_value,
 };
 use axum::{
@@ -21,8 +21,8 @@ use hyper_util::{
 };
 use oauth2::{
     AsyncHttpClient, AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointNotSet,
-    EndpointSet, HttpRequest, HttpResponse, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope,
-    TokenResponse, TokenUrl,
+    EndpointSet, HttpRequest, HttpResponse, PkceCodeChallenge, PkceCodeVerifier, RedirectUrl,
+    Scope, TokenResponse, TokenUrl,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, net::SocketAddr, ops::Deref, pin::Pin};
@@ -36,8 +36,8 @@ pub struct OpenIdUrls {
     pub userinfo_endpoint: String,
 }
 
-pub fn is_default_scopes(vec: &Vec<String>) -> bool {
-    *vec == default_scopes()
+pub fn is_default_scopes(scopes: &[String]) -> bool {
+    scopes == default_scopes().as_slice()
 }
 
 pub fn default_scopes() -> Vec<String> {
@@ -303,13 +303,7 @@ pub async fn oauth2_callback(
     };
 
     let user_token = user_to_token(&user, &config);
-    let cookie = create_user_cookie(
-        &user_token,
-        &config,
-        addr,
-        MAXMIND_READER.get(),
-        &user,
-    )?;
+    let cookie = create_user_cookie(&user_token, &config, addr, MAXMIND_READER.get(), &user)?;
 
     Ok((
         private_jar.add(cookie),

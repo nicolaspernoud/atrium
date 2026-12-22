@@ -8,7 +8,7 @@ use atrium::{
 use axum::{BoxError, handler::HandlerWithoutStateExt, response::Redirect};
 use axum_server::Handle;
 use http::{StatusCode, Uri};
-use rustls::ServerConfig;
+use rustls::{ServerConfig, crypto::CryptoProvider};
 use rustls_acme::{AcmeConfig, caches::DirCache};
 use std::{
     fs::File,
@@ -41,6 +41,10 @@ fn main() -> Result<(), Error> {
         Config::default()
     };
     let _log_guards = setup_logger(cfg.debug_mode, cfg.log_to_file);
+    // Install the default rustls crypto provider
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .expect("installation of default provider failed");
     run()
 }
 
@@ -75,9 +79,9 @@ async fn run() -> Result<(), Error> {
     info!("Starting server...");
     loop {
         let reload_loop = reload_loop.clone();
-        if !(reload_loop.load(Ordering::Relaxed)) {
+        if !reload_loop.load(Ordering::Relaxed) {
             break;
-        };
+        }
 
         let server = Server::build(CONFIG_FILE, tx.clone()).await?;
 
@@ -117,7 +121,12 @@ async fn run() -> Result<(), Error> {
                     .cache(DirCache::new("./letsencrypt_cache"))
                     .state();
 
-                let mut rustls_config = ServerConfig::builder()
+                let provider = CryptoProvider::get_default()
+                    .ok_or(Error("could not get default rustls provider"))?
+                    .clone();
+                let mut rustls_config = ServerConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()
+                    .map_err(|_| Error("protocol versions incompatible with crypto provider"))?
                     .with_no_client_auth()
                     .with_cert_resolver(state.resolver());
                 rustls_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -142,7 +151,7 @@ async fn run() -> Result<(), Error> {
                 tokio::spawn(redirect_http_to_https(handle.clone()));
 
                 // Main server
-                let addr = format!("[::]:{}", 443).parse::<std::net::SocketAddr>()?;
+                let addr = "[::]:443".parse::<std::net::SocketAddr>()?;
 
                 axum_server::bind(addr)
                     .acceptor(acceptor)
@@ -152,8 +161,7 @@ async fn run() -> Result<(), Error> {
             }
             #[cfg(feature = "self_signed")]
             TlsMode::SelfSigned => {
-                self_signed::serve_with_self_signed_cert(ip_bind, &server.port, handle, app)
-                    .await?;
+                self_signed::serve_with_self_signed_cert(ip_bind, server.port, handle, app).await?;
             }
             _ => {
                 let addr = format!("{ip_bind}:{}", server.port).parse::<std::net::SocketAddr>()?;
@@ -195,9 +203,10 @@ async fn shutdown_signal() {
 
 fn setup_logger(debug_mode: bool, log_to_file: bool) -> Vec<WorkerGuard> {
     let mut guards = Vec::new();
-    let time_format =
-        time::format_description::parse_borrowed::<1>("[year]-[month]-[day] [hour]:[minute]:[second]")
-            .expect("format string should be valid!");
+    let time_format = time::format_description::parse_borrowed::<1>(
+        "[year]-[month]-[day] [hour]:[minute]:[second]",
+    )
+    .expect("format string should be valid!");
     let offset = time::UtcOffset::current_local_offset().expect("should get local offset!");
     let timer = OffsetTime::new(offset, time_format);
 
@@ -254,13 +263,12 @@ async fn redirect_http_to_https(handle: Handle<SocketAddr>) -> tokio::io::Result
     }
 
     async fn redirect(host: Host, uri: Uri) -> Result<Redirect, (StatusCode, &'static str)> {
-        match make_https(host, uri) {
-            Ok(uri) => Ok(Redirect::permanent(&uri.to_string())),
-            Err(_) => Err((StatusCode::BAD_REQUEST, "redirect to HTTPS failed")),
-        }
+        make_https(host, uri)
+            .map(|uri| Redirect::permanent(&uri.to_string()))
+            .map_err(|_| (StatusCode::BAD_REQUEST, "redirect to HTTPS failed"))
     }
 
-    let addr = format!("[::]:{}", 80)
+    let addr = "[::]:80"
         .parse::<std::net::SocketAddr>()
         .expect("constant address");
     axum_server::bind(addr)

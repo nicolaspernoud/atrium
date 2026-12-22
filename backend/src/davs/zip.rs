@@ -1,5 +1,5 @@
 use super::dav_file::DavFile;
-use super::webdav_server::BoxResult;
+use super::server::BoxResult;
 use async_walkdir::WalkDir;
 use async_zip::{
     Compression, ZipEntryBuilder,
@@ -51,35 +51,36 @@ pub async fn zip_dir<W: AsyncWrite + Unpin>(
         if token.is_cancelled() {
             return Ok(());
         }
-        if let Ok(entry) = entry {
-            let entry_path = entry.path();
-            let meta = match fs::symlink_metadata(entry.path()).await {
-                Ok(meta) => meta,
-                Err(_) => continue,
-            };
-            if !meta.is_file() {
-                continue;
-            }
-            let filename = match entry_path.strip_prefix(dir).ok().and_then(|v| v.to_str()) {
-                Some(v) => v,
-                None => continue,
-            };
-
-            let mut file = DavFile::open(&entry_path, key).await?;
-
-            let builder = ZipEntryBuilder::new(filename.into(), Compression::Deflate);
-            let entry_writer = zip_writer.write_entry_stream(builder).await?;
-            let mut entry_writer_compat = entry_writer.compat_write();
-
-            tokio::select! {
-                _ = token.cancelled() => return Ok(()),
-                res = tokio::io::copy(&mut file, &mut entry_writer_compat) => {
-                    res?;
-                }
-            }
-
-            entry_writer_compat.into_inner().close().await?;
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let entry_path = entry.path();
+        let meta = match fs::symlink_metadata(entry.path()).await {
+            Ok(meta) => meta,
+            Err(_) => continue,
+        };
+        if !meta.is_file() {
+            continue;
         }
+        let filename = match entry_path.strip_prefix(dir).ok().and_then(|v| v.to_str()) {
+            Some(v) => v,
+            None => continue,
+        };
+
+        let mut file = DavFile::open(&entry_path, key).await?;
+
+        let builder = ZipEntryBuilder::new(filename.into(), Compression::Deflate);
+        let entry_writer = zip_writer.write_entry_stream(builder).await?;
+        let mut entry_writer_compat = entry_writer.compat_write();
+
+        tokio::select! {
+            _ = token.cancelled() => return Ok(()),
+            res = tokio::io::copy(&mut file, &mut entry_writer_compat) => {
+                res?;
+            }
+        }
+
+        entry_writer_compat.into_inner().close().await?;
     }
     zip_writer.close().await?;
     Ok(())

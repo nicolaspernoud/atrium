@@ -4,7 +4,7 @@ import 'package:atrium/models/explore_config.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:atrium/models/preferences.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:webdav_client/webdav_client.dart';
 
 import 'components/uploads.dart';
@@ -100,7 +100,7 @@ class App extends ChangeNotifier {
     prefs.clearLog();
   }
 
-  Future init() async {
+  Future<void> init() async {
     if (kIsWeb || !Platform.environment.containsKey('FLUTTER_TEST')) {
       await prefs.read();
     }

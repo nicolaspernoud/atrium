@@ -3,7 +3,7 @@ import 'dart:ui';
 import 'package:atrium/components/file_utils.dart';
 import 'package:atrium/utils.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:photo_view/photo_view_gallery.dart';

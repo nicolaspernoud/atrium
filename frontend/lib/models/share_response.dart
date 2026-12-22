@@ -1,13 +1,11 @@
 class ShareResponseModel {
   ShareResponseModel({this.token = "", this.xsrfToken = ""});
 
-  late String token;
-  late String xsrfToken;
+  String token;
+  String xsrfToken;
 
-  ShareResponseModel.fromJson(Map<String, dynamic> json) {
-    token = json['token'];
-    xsrfToken = json['xsrf_token'];
-  }
+  factory ShareResponseModel.fromJson(Map<String, dynamic> json) =>
+      ShareResponseModel(token: json['token'], xsrfToken: json['xsrf_token']);
 
   Map<String, dynamic> toJson() {
     final data = <String, dynamic>{};
