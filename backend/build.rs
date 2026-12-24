@@ -125,9 +125,7 @@ fn main() {
             "cargo:warning=Building in test mode: skipping Flutter build and copying web/. → dist/."
         );
         // Clean the old `dist` (if any) and copy `web/ → dist/`
-        if dist_dir.exists() {
-            fs::remove_dir_all(&dist_dir).ok();
-        }
+        fs::remove_dir_all(&dist_dir).ok();
         fs::create_dir_all(&dist_dir).expect("cannot create backend/dist");
         copy_dir_all(&web_dir, &dist_dir).expect("failed to copy web → dist in test mode");
     } else {
@@ -155,9 +153,7 @@ fn main() {
         // -----------------------------------------------------------------
         // c) Prepare a clean `backend/dist` directory
         // -----------------------------------------------------------------
-        if dist_dir.exists() {
-            fs::remove_dir_all(&dist_dir).ok();
-        }
+        fs::remove_dir_all(&dist_dir).ok();
         fs::create_dir_all(&dist_dir).expect("cannot create backend/dist");
 
         // -----------------------------------------------------------------

@@ -17,6 +17,7 @@ pub type OptionalJail = ();
 pub mod auth;
 pub mod logger;
 pub mod middlewares;
+#[cfg(feature = "mocks")]
 pub mod mocks;
 pub mod oauth2;
 pub mod onlyoffice;

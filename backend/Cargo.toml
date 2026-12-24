@@ -1,6 +1,6 @@
 [package]
 name = "atrium"
-version = "1.9.6-beta1"
+version = "1.9.6-beta2"
 edition = "2024"
 license = "AGPL-3.0-or-later"
 default-run = "atrium"
@@ -70,8 +70,9 @@ uuid = { version = "1.30.0", features = ["fast-rng", "v4"], default-features = f
 iptables = "0.6.0"
 
 [features]
-default = ["self_signed"]
+default = ["self_signed", "mocks"]
 self_signed = ["dep:rcgen"]
+mocks = []
 
 [dev-dependencies]
 async-tungstenite = { version = "0.35.0", features = ["tokio-runtime"] }

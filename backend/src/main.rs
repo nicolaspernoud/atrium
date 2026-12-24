@@ -2,9 +2,10 @@ use atrium::extract::Host;
 use atrium::{
     configuration::{Config, TlsMode},
     errors::Error,
-    mocks::{mock_oauth2_server, mock_proxied_server},
     server::Server,
 };
+#[cfg(feature = "mocks")]
+use atrium::mocks::{mock_oauth2_server, mock_proxied_server};
 use axum::{BoxError, handler::HandlerWithoutStateExt, response::Redirect};
 use axum_server::Handle;
 use http::{StatusCode, Uri};
@@ -19,7 +20,9 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{net::TcpListener, signal, sync::broadcast};
+use tokio::{signal, sync::broadcast};
+#[cfg(feature = "mocks")]
+use tokio::net::TcpListener;
 use tokio_stream::StreamExt;
 use tracing::{error, info};
 use tracing_appender::non_blocking::WorkerGuard;
@@ -50,12 +53,14 @@ fn main() -> Result<(), Error> {
 
 #[tokio::main]
 async fn run() -> Result<(), Error> {
+    #[cfg(feature = "mocks")]
     let debug_mode = Config::from_file(CONFIG_FILE).await?.debug_mode;
     let ip_bind = if cfg!(windows) {
         "0.0.0.0"
     } else {
         "[::]" // On linux bind to ipv6 binds to ipv4 as well
     };
+    #[cfg(feature = "mocks")]
     if debug_mode {
         let mock1_listener = TcpListener::bind(format!("{ip_bind}:8081"))
             .await

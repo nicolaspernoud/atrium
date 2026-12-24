@@ -608,7 +608,7 @@ async fn try_to_use_wrong_key_to_decrypt() -> BoxResult<()> {
         .send()
         .await?;
     // Act : alter the key configuration file and reload
-    let fp = format!("{}.yaml", &app.id);
+    let fp = format!("{}.yaml", app.id);
     let mut src = std::fs::File::open(&fp).expect("failed to open config file");
     let mut data = String::new();
     std::io::Read::read_to_string(&mut src, &mut data).expect("failed to read config file");
@@ -681,7 +681,7 @@ async fn get_dir_zip() -> BoxResult<()> {
 
     // Assert: the response is a valid zip file whose entries match the files in the directory
     let zip_bytes = resp.bytes().await?;
-    #[allow(
+    #[expect(
         deprecated,
         reason = "async_zip 0.0.19 in-memory reader; the `read1` replacement requires a futures-lite cursor"
     )]

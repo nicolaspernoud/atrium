@@ -84,7 +84,7 @@ impl TestApp {
         tokio::spawn(mock_oauth2_server(mock_oauth2_listener));
 
         let (tx, _) = broadcast::channel(16);
-        let fp = format!("{}.yaml", &id);
+        let fp = format!("{}.yaml", id);
 
         let (server_status, server_started) = broadcast::channel(16);
 
@@ -158,7 +158,7 @@ impl Drop for TestApp {
 }
 
 pub async fn create_config_file(id: &str, config: Config) {
-    let filepath = format!("{}.yaml", &id);
+    let filepath = format!("{}.yaml", id);
     config.to_file(&filepath).await.unwrap();
 }
 

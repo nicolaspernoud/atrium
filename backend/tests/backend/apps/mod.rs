@@ -126,7 +126,7 @@ async fn reload_test() {
     // Arrange
     let mut app = TestApp::spawn(None).await;
     // alter the configuration file
-    let fp = format!("{}.yaml", &app.id);
+    let fp = format!("{}.yaml", app.id);
     let mut src = fs::File::open(&fp).expect("failed to open config file");
     let mut data = String::new();
     std::io::Read::read_to_string(&mut src, &mut data).expect("failed to read config file");
@@ -204,7 +204,7 @@ async fn redirect_test() {
     tokio::spawn(relativeredirect_server(relativeredirect_listener, app.port));
     tokio::spawn(absoluteredirect_server(absoluteredirect_listener));
     // Alter apps to proxify to those targets
-    let filepath = format!("{}.yaml", &app.id);
+    let filepath = format!("{}.yaml", app.id);
     let apps = vec![
         App {
             id: 1,
@@ -382,7 +382,7 @@ async fn onlyoffice_page_test() {
     let response = app
         .client
         .get(format!(
-            "http://atrium.io:{}/onlyoffice?file=file&mtime=01&user=test&share_token=token",
+            "http://atrium.io:{}/onlyoffice?file=http://files1.atrium.io/dir1/dira/file1&mtime=01&user=test&share_token=token",
             app.port
         ))
         .send()
@@ -394,6 +394,9 @@ async fn onlyoffice_page_test() {
     assert!(txt.contains("AtriumOffice"));
     assert!(txt.contains("http://atrium.io"));
     assert!(txt.contains("http://onlyoffice.atrium.io"));
+    // The document server fetches the file itself, so it must be told where to
+    // get it from: an atrium hosted url, not an arbitrary one.
+    assert!(txt.contains("http://files1.atrium.io/dir1/dira/file1"));
 }
 
 #[tokio::test]

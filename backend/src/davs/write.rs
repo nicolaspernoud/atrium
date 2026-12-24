@@ -15,6 +15,7 @@ use http_body_util::BodyExt;
 use hyper::{StatusCode, header::HeaderValue};
 use quick_xml::{
     Reader,
+    escape::escape,
     events::{BytesText, Event},
 };
 use std::{
@@ -136,7 +137,10 @@ impl WebdavServer {
     ) -> BoxResult<()> {
         let path = ctx.real_path.path();
         let output: String;
-        let req_path = req.uri().path().to_string();
+        // The request path is echoed back into the xml body, and `&` is a legal
+        // uri path character, so it has to be escaped to keep the response
+        // well-formed.
+        let req_path = escape(req.uri().path()).into_owned();
         if let Ok(modtime) = Self::extract_lastmodified_value(req).await {
             // Validate timestamp is within a reasonable range
             if UNIX_EPOCH + Duration::from_secs(modtime)

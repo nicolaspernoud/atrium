@@ -67,7 +67,7 @@ COPY backend/src ./backend/src
 
 WORKDIR /app/backend
 RUN RUST_TARGET=$(cat /rust_target_name) && \
-    cargo build --profile release_optimized --target "$RUST_TARGET" && \
+    cargo build --profile release_optimized --no-default-features --features self_signed --target "$RUST_TARGET" && \
     cp target/"$RUST_TARGET"/release_optimized/atrium /atrium
 
 # --- Binary Exporter ---
