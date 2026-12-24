@@ -2,7 +2,7 @@
 
 # Default versions (can be overridden with --build-arg)
 ARG RUST_VERSION=1.100
-ARG FLUTTER_VERSION=3.50.2
+ARG FLUTTER_VERSION=3.50.4
 
 # --- Frontend Builder ---
 # Use the Flutter image to build the web assets
@@ -17,7 +17,7 @@ COPY --exclude=index.html backend/web/. build/web/
 RUN find build/web -type f ! -name "*.gz" ! -name "*.tmpl" -exec gzip -9 {} +
 
 # --- Backend Builder ---
-FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-bookworm AS backend-builder
+FROM --platform=$BUILDPLATFORM rust:${RUST_VERSION}-trixie AS backend-builder
 ARG TARGETPLATFORM
 
 # Install cross-compilation dependencies
