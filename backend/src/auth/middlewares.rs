@@ -117,7 +117,7 @@ pub async fn dav_auth_middleware(
         method,
         app.host(),
         path,
-        user.as_ref().map_or_else(|| "unknown user", |u| &u.login),
+        user.as_ref().map_or("unknown user", |u| &u.login),
         city_from_ip(addr, MAXMIND_READER.get())
     );
 

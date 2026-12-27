@@ -75,13 +75,30 @@ pub struct User {
     pub info: Option<UserInfo>,
 }
 
+/// Compact, stateless auth token embedded in the encrypted `ATRIUM_AUTH` cookie (and in `?token=` share links).
+/// The wire format uses single-letter keys to keep cookies and URLs small.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserToken {
+    #[serde(rename = "l", alias = "login")]
     pub login: String,
+    #[serde(
+        default,
+        rename = "r",
+        alias = "roles",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     pub roles: Vec<String>,
+    #[serde(
+        rename = "x",
+        alias = "xsrf_token",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub xsrf_token: Option<String>,
+    #[serde(rename = "s", alias = "share", skip_serializing_if = "Option::is_none")]
     pub share: Option<Share>,
+    #[serde(rename = "e", alias = "expires")]
     pub expires: i64,
+    #[serde(rename = "i", alias = "info", skip_serializing_if = "Option::is_none")]
     pub info: Option<UserInfo>,
 }
 
@@ -335,7 +352,8 @@ pub(crate) fn user_to_token(user: &User, config: &Config) -> UserToken {
 
 #[cfg(test)]
 mod user_tests {
-    use super::UserToken;
+    use super::{Share, UserInfo, UserToken};
+    use std::path::PathBuf;
     use time::{Duration, OffsetDateTime};
 
     #[test]
@@ -354,5 +372,119 @@ mod user_tests {
             ..Default::default()
         };
         assert!(user.check_expires().is_err());
+    }
+
+    #[test]
+    fn test_token_roundtrip_keeps_all_read_fields() {
+        let token = UserToken {
+            login: "john.doe (shared by admin)".to_string(),
+            roles: vec!["USERS".to_string()],
+            xsrf_token: Some("oQbZ3kLmNa9xRt7v".to_string()),
+            share: Some(Share {
+                hostname: "files1.atrium.io".to_string(),
+                path: PathBuf::from("/dira/file1"),
+                share_with: Some("alice".to_string()),
+                share_for_days: Some(7),
+                writable: true,
+            }),
+            expires: (OffsetDateTime::now_utc() + Duration::days(1)).unix_timestamp(),
+            info: Some(UserInfo {
+                given_name: "John".to_string(),
+                family_name: "Doe".to_string(),
+                email: "john.doe@example.com".to_string(),
+            }),
+        };
+        let json = serde_json::to_string(&token).expect("serialize token");
+        // share_with and share_for_days are write-only: intentionally dropped
+        let mut expected = token.clone();
+        let share = expected.share.as_mut().expect("share");
+        share.share_with = None;
+        share.share_for_days = None;
+        let decoded = UserToken::from_json(&json).expect("deserialize token");
+        assert_eq!(decoded, expected);
+    }
+
+    #[test]
+    fn test_token_deserializes_old_format() {
+        let json = r#"{"login":"user","roles":["USERS"],"xsrf_token":"tok123","share":{"hostname":"files1.atrium.io","path":"/dira/file1","share_with":"alice","share_for_days":7,"writable":true},"expires":4102444800,"info":{"given_name":"John","family_name":"Doe","email":"john.doe@example.com"}}"#;
+        let token = UserToken::from_json(json).expect("old format token");
+        assert_eq!(token.login, "user");
+        assert_eq!(token.roles, vec!["USERS".to_string()]);
+        assert_eq!(token.xsrf_token.as_deref(), Some("tok123"));
+        let share = token.share.expect("share");
+        assert_eq!(share.hostname, "files1.atrium.io");
+        assert_eq!(share.path, PathBuf::from("/dira/file1"));
+        assert_eq!(share.share_with.as_deref(), Some("alice"));
+        assert_eq!(share.share_for_days, Some(7));
+        assert!(share.writable);
+        let info = token.info.expect("info");
+        assert_eq!(info.given_name, "John");
+        assert_eq!(info.family_name, "Doe");
+        assert_eq!(info.email, "john.doe@example.com");
+    }
+
+    #[test]
+    fn test_token_deserializes_old_format_with_nulls() {
+        let json = r#"{"login":"user","roles":[],"xsrf_token":null,"share":null,"expires":4102444800,"info":null}"#;
+        let token = UserToken::from_json(json).expect("old format token with nulls");
+        assert_eq!(token.login, "user");
+        assert!(token.roles.is_empty());
+        assert!(token.xsrf_token.is_none());
+        assert!(token.share.is_none());
+        assert!(token.info.is_none());
+    }
+
+    #[test]
+    fn test_token_deserializes_minimal_new_format() {
+        let json = r#"{"l":"user","x":"tok123","e":4102444800}"#;
+        let token = UserToken::from_json(json).expect("minimal new format token");
+        assert_eq!(token.login, "user");
+        assert_eq!(token.xsrf_token.as_deref(), Some("tok123"));
+        assert!(token.roles.is_empty());
+        assert!(token.share.is_none());
+        assert!(token.info.is_none());
+    }
+
+    #[test]
+    fn test_token_serialized_size() {
+        let share_token = UserToken {
+            login: "john.doe (downloading)".to_string(),
+            roles: vec![],
+            xsrf_token: Some("oQbZ3kLmNa9xRt7v".to_string()),
+            share: Some(Share {
+                hostname: "files1.atrium.io".to_string(),
+                path: PathBuf::from("/docs/2026/report final.pdf"),
+                share_with: None,
+                share_for_days: None,
+                writable: false,
+            }),
+            expires: 1_767_225_600,
+            info: None,
+        };
+        let json = serde_json::to_string(&share_token).expect("serialize share token");
+        assert!(
+            json.len() <= 160,
+            "share token JSON regressed to {} bytes: {json}",
+            json.len()
+        );
+
+        let user_token = UserToken {
+            login: "john.doe".to_string(),
+            roles: vec!["user".to_string(), "ADMINS".to_string()],
+            xsrf_token: Some("oQbZ3kLmNa9xRt7v".to_string()),
+            share: None,
+            expires: 1_767_225_600,
+            info: Some(UserInfo {
+                given_name: "John".to_string(),
+                family_name: "Doe".to_string(),
+                email: "john.doe@example.com".to_string(),
+            }),
+        };
+        let json = serde_json::to_string(&user_token).expect("serialize user token");
+        assert!(
+            json.len() <= 180,
+            "user token JSON regressed to {} bytes: {json}",
+            json.len()
+        );
     }
 }

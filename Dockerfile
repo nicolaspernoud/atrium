@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # Default versions (can be overridden with --build-arg)
-ARG RUST_VERSION=1.100
+ARG RUST_VERSION=1.101
 ARG FLUTTER_VERSION=3.50.4
 
 # --- Frontend Builder ---

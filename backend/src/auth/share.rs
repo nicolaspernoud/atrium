@@ -14,16 +14,27 @@ use time::{Duration, OffsetDateTime};
 use crate::{
     appstate::ConfigState,
     auth::{AUTH_COOKIE, UserToken, decrypt_user_token},
-    utils::{is_path_within_base, random_string},
+    utils::{is_default, is_path_within_base, random_string},
 };
 
+/// Share scope embedded in a share token.
+/// Wire keys are shortened for size.
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Share {
+    #[serde(rename = "h", alias = "hostname")]
     pub hostname: String,
+    #[serde(rename = "p", alias = "path")]
     pub path: PathBuf,
+    #[serde(skip_serializing)]
     pub share_with: Option<String>,
+    #[serde(skip_serializing)]
     pub share_for_days: Option<i64>,
-    #[serde(default)]
+    #[serde(
+        default,
+        rename = "w",
+        alias = "writable",
+        skip_serializing_if = "is_default"
+    )]
     pub writable: bool,
 }
 
@@ -131,5 +142,68 @@ pub async fn cookie_to_body(
         Ok(res)
     } else {
         Err(parts.status)
+    }
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::Share;
+    use std::path::PathBuf;
+
+    #[test]
+    fn test_request_body_from_frontend_deserializes() {
+        // keys and shape sent by the Flutter frontend (api_provider.dart)
+        let body = r#"{"hostname":"files1.atrium.io","path":"/dira","share_with":"alice","share_for_days":7,"writable":true}"#;
+        let share: Share = serde_json::from_str(body).expect("frontend request body");
+        assert_eq!(share.hostname, "files1.atrium.io");
+        assert_eq!(share.path, PathBuf::from("/dira"));
+        assert_eq!(share.share_with.as_deref(), Some("alice"));
+        assert_eq!(share.share_for_days, Some(7));
+        assert!(share.writable);
+    }
+
+    #[test]
+    fn test_old_format_deserializes() {
+        let json = r#"{"hostname":"files1.atrium.io","path":"/dira","share_with":null,"share_for_days":null,"writable":false}"#;
+        let share: Share = serde_json::from_str(json).expect("old share format");
+        assert_eq!(share.hostname, "files1.atrium.io");
+        assert_eq!(share.path, PathBuf::from("/dira"));
+        assert!(share.share_with.is_none());
+        assert!(share.share_for_days.is_none());
+        assert!(!share.writable);
+    }
+
+    #[test]
+    fn test_new_format_drops_write_only_fields() {
+        let share = Share {
+            hostname: "files1.atrium.io".to_string(),
+            path: PathBuf::from("/dira"),
+            share_with: Some("alice".to_string()),
+            share_for_days: Some(7),
+            writable: false,
+        };
+        let json = serde_json::to_string(&share).expect("serialize share");
+        assert_eq!(json, r#"{"h":"files1.atrium.io","p":"/dira"}"#);
+        let decoded: Share = serde_json::from_str(&json).expect("deserialize share");
+        assert_eq!(decoded.hostname, share.hostname);
+        assert_eq!(decoded.path, share.path);
+        assert!(!decoded.writable);
+        assert!(decoded.share_with.is_none());
+        assert!(decoded.share_for_days.is_none());
+    }
+
+    #[test]
+    fn test_new_format_writable_roundtrip() {
+        let share = Share {
+            hostname: "files1.atrium.io".to_string(),
+            path: PathBuf::from("/dira"),
+            share_with: None,
+            share_for_days: None,
+            writable: true,
+        };
+        let json = serde_json::to_string(&share).expect("serialize share");
+        assert_eq!(json, r#"{"h":"files1.atrium.io","p":"/dira","w":true}"#);
+        let decoded: Share = serde_json::from_str(&json).expect("deserialize share");
+        assert!(decoded.writable);
     }
 }

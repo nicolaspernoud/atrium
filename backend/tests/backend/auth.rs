@@ -200,6 +200,7 @@ async fn use_share_token_test() {
     assert_eq!(resp.status(), 201);
 
     // Get the a share token for an host which the user has the rights for
+    // An explicit TTL keeps the assertions below free of any expiry race with the default 2 seconds share token lifetime
     let response = app
         .client
         .post(format!(
@@ -209,7 +210,7 @@ async fn use_share_token_test() {
         .header("Content-Type", "application/json")
         .header("xsrf-token", &xsrf_token)
         .body(format!(
-            r#"{{"hostname":"secured-files.atrium.io","path":"/{resource}"}}"#
+            r#"{{"hostname":"secured-files.atrium.io","path":"/{resource}","share_for_days":1}}"#
         ))
         .send()
         .await
@@ -265,10 +266,27 @@ async fn use_share_token_test() {
     let resp = client.get(url).send().await.unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // Wait for 2 seconds and try to reuse the share token which must be expired
+    // Create a second token with the default (2 seconds) TTL to check expiry
+    let response = app
+        .client
+        .post(format!(
+            "http://atrium.io:{}/api/user/get_share_token",
+            app.port
+        ))
+        .header("Content-Type", "application/json")
+        .header("xsrf-token", &xsrf_token)
+        .body(format!(
+            r#"{{"hostname":"secured-files.atrium.io","path":"/{resource}"}}"#
+        ))
+        .send()
+        .await
+        .expect("failed to execute request");
+    let expiring_token = response.json::<ShareResponse>().await.unwrap().token;
+
+    // Wait for it to expire and try to reuse it, which must fail
     std::thread::sleep(std::time::Duration::from_secs(3));
     let url = format!(
-        "http://secured-files.atrium.io:{}/{resource}?token={share_token}",
+        "http://secured-files.atrium.io:{}/{resource}?token={expiring_token}",
         app.port
     );
     let resp = client.get(url).send().await.unwrap();
